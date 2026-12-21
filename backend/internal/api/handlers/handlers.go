@@ -11,6 +11,7 @@ type Handlers struct {
 	Provider       *ProviderHandler
 	Dashboard      *DashboardHandler
 	ServiceRequest *ServiceRequestHandler
+	Payment        *PaymentHandler
 }
 
 // NewHandlers creates the handlers struct (just grouping, not wiring)
@@ -25,6 +26,7 @@ func NewHandlers(
 	provider *ProviderHandler,
 	dashboard *DashboardHandler,
 	serviceRequest *ServiceRequestHandler,
+	payment *PaymentHandler,
 ) *Handlers {
 	return &Handlers{
 		Auth:           auth,
@@ -37,5 +39,6 @@ func NewHandlers(
 		Provider:       provider,
 		Dashboard:      dashboard,
 		ServiceRequest: serviceRequest,
+		Payment:        payment,
 	}
 }

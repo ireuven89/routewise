@@ -31,6 +31,9 @@ func SetupRoutes(router *gin.Engine, h handlers.Handlers) {
 			public.POST("/service-requests", h.ServiceRequest.Create)
 			public.GET("/service-requests/:token", h.ServiceRequest.GetByToken)
 			public.POST("/service-requests/:token/award", h.ServiceRequest.Award)
+
+			// payment provider callbacks (verified by the provider's gateway implementation)
+			public.POST("/payments/webhooks/:provider", h.Payment.Webhook)
 		}
 
 		// Protected routes (org users and technicians)
@@ -100,6 +103,16 @@ func SetupRoutes(router *gin.Engine, h handlers.Handlers) {
 			// Find-service bidding: org-side leads/bids
 			orgOnly.GET("/leads", h.ServiceRequest.ListLeads)
 			orgOnly.PUT("/leads/:id/bid", h.ServiceRequest.UpsertBid)
+
+			// Payments: customer pays the organization, RouteWise keeps a platform fee
+			orgOnly.POST("/jobs/:id/payments", h.Payment.RequestForJob)
+			orgOnly.GET("/jobs/:id/payments", h.Payment.ListForJob)
+			orgOnly.GET("/payments", h.Payment.List)
+			orgOnly.GET("/payments/summary", h.Payment.Summary)
+			orgOnly.GET("/payments/:id", h.Payment.Get)
+			orgOnly.POST("/payments/:id/mark-paid", h.Payment.MarkPaid)
+			orgOnly.POST("/payments/:id/cancel", h.Payment.Cancel)
+			orgOnly.POST("/payments/:id/refund", h.Payment.Refund)
 		}
 	}
 }

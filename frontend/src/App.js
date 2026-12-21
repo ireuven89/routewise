@@ -10,6 +10,7 @@ import Workers from "./pages/Workers";
 import FindService from "./pages/FindService";
 import ServiceRequestTracking from "./pages/ServiceRequestTracking";
 import Leads from "./pages/Leads";
+import Payments from "./pages/Payments";
 import OrganizationSettings from "./pages/OrganizationSettings";
 import './rtl.css';
 import {LanguageProvider} from "./context/LanguageContext";
@@ -73,6 +74,16 @@ function App() {
                         element={
                             <PrivateRoute>
                                 <Leads />
+                            </PrivateRoute>
+                        }
+                    />
+
+                    {/* Payments: what customers paid, RouteWise's fee, and what the org keeps */}
+                    <Route
+                        path="/payments"
+                        element={
+                            <PrivateRoute>
+                                <Payments />
                             </PrivateRoute>
                         }
                     />

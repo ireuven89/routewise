@@ -55,6 +55,7 @@ func main() {
 	orgRepo := repository.NewOrganizationRepository(db)
 	serviceRequestRepo := repository.NewServiceRequestRepository(db, customerRepo, jobRepo)
 	serviceRequestNotificationRepo := repository.NewServiceRequestNotificationRepository(db)
+	paymentRepo := repository.NewPaymentRepository(db)
 
 	//initialize services
 	s3Service, err := services.NewS3Service()
@@ -70,6 +71,8 @@ func main() {
 	customerService := service.NewCustomerService(customerRepo, geocodingService)
 	providerService := service.NewProviderService(orgRepo)
 	frontendBaseURL := os.Getenv("FRONTEND_BASE_URL")
+	// Payments: ManualGateway until a payment provider (PayMe) is integrated.
+	paymentService := service.NewPaymentService(paymentRepo, jobRepo, service.ManualGateway{})
 	serviceRequestService := service.NewServiceRequestService(serviceRequestRepo, serviceRequestNotificationRepo, notificationService, frontendBaseURL)
 
 	// Initialize handlers
@@ -86,6 +89,7 @@ func main() {
 	providerHandler := handlers.NewProviderHandler(providerService, googleMapsFrontendAPIKey)
 	dashboardHandler := handlers.NewDashboardHandler(jobService)
 	serviceRequestHandler := handlers.NewServiceRequestHandler(serviceRequestService, frontendBaseURL)
+	paymentHandler := handlers.NewPaymentHandler(paymentService)
 
 	h := handlers.NewHandlers(
 		authHandler,
@@ -98,6 +102,7 @@ func main() {
 		providerHandler,
 		dashboardHandler,
 		serviceRequestHandler,
+		paymentHandler,
 	)
 
 	// Setup routes

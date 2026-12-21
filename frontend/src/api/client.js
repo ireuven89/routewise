@@ -114,6 +114,18 @@ export const organizationAPI = {
     updateServiceOffer: (data) => apiClient.put('/api/v1/organization/service-offer', data),
 };
 
+// Payments API: customer pays the organization, RouteWise keeps a platform fee.
+// Amounts are in agorot (1 ₪ = 100 agorot).
+export const paymentsAPI = {
+    getAll: (params) => apiClient.get('/api/v1/payments', { params }),
+    getSummary: (params) => apiClient.get('/api/v1/payments/summary', { params }),
+    requestForJob: (jobId, amountAgorot) =>
+        apiClient.post(`/api/v1/jobs/${jobId}/payments`, amountAgorot ? { amount_agorot: amountAgorot } : {}),
+    markPaid: (id, method) => apiClient.post(`/api/v1/payments/${id}/mark-paid`, { method }),
+    cancel: (id) => apiClient.post(`/api/v1/payments/${id}/cancel`),
+    refund: (id, amountAgorot) => apiClient.post(`/api/v1/payments/${id}/refund`, { amount_agorot: amountAgorot }),
+};
+
 // Dashboard API
 export const dashboardAPI = {
     getStats: () => apiClient.get('/api/v1/dashboard/stats'),
