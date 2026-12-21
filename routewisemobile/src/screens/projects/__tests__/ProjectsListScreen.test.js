@@ -45,6 +45,22 @@ describe('ProjectsListScreen', () => {
     expect(screen.queryByTestId('new-1')).toBeNull();
   });
 
+  it('does not badge or float a cancelled or completed job with a stale pending offer', async () => {
+    jobs.getMyJobs.mockResolvedValue([
+      job(1),
+      job(2, { assignment_status: 'pending', status: 'cancelled' }),
+      job(3, { assignment_status: 'pending', status: 'completed' }),
+      job(4, { assignment_status: 'pending' }),
+    ]);
+    renderScreen();
+
+    expect(await screen.findByTestId('new-4')).toBeTruthy();
+    expect(screen.queryByTestId('new-2')).toBeNull();
+    expect(screen.queryByTestId('new-3')).toBeNull();
+    const titles = screen.getAllByText(/^Job \d$/).map((n) => n.props.children);
+    expect(titles).toEqual(['Job 4', 'Job 1', 'Job 2', 'Job 3']);
+  });
+
   it('lists pending offers first, keeping the rest in server order', async () => {
     jobs.getMyJobs.mockResolvedValue([
       job(1),

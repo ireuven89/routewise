@@ -88,6 +88,16 @@ describe('AssignmentBadge', () => {
         expect(screen.queryByText(/Needs technician/)).not.toBeInTheDocument();
     });
 
+    it.each(['cancelled', 'completed'])('hides "waiting for" on a %s job with a stale pending offer', (status) => {
+        renderWithLanguage(<AssignmentBadge job={makeJob({ status, worker_id: 7, worker: avi, assignment_status: 'pending' })} />);
+        expect(screen.queryByText(/Waiting for/)).not.toBeInTheDocument();
+    });
+
+    it('still shows "accepted by" on a completed job', () => {
+        renderWithLanguage(<AssignmentBadge job={makeJob({ status: 'completed', worker_id: 7, worker: avi, assignment_status: 'accepted' })} />);
+        expect(screen.getByText(/Accepted by Avi/)).toBeInTheDocument();
+    });
+
     it('shows "accepted by" once the technician accepted', () => {
         renderWithLanguage(<AssignmentBadge job={makeJob({ worker_id: 7, worker: avi, assignment_status: 'accepted' })} />);
         expect(screen.getByText(/Accepted by Avi/)).toBeInTheDocument();
@@ -110,9 +120,9 @@ describe('AssignmentBadge', () => {
             <AssignmentBadge job={makeJob({ declined_by_name: 'Avi', decline_reason: 'Too far away' })} />
         );
         expect(screen.getByText(/Needs technician/)).toBeInTheDocument();
-        const declined = screen.getByText('Declined by Avi');
-        expect(declined).toHaveAttribute('title', 'Reason: Too far away');
-        expect(screen.getByText('Reason: Too far away')).toBeInTheDocument();
+        // The reason is shown once, next to the tag (not repeated as the tag's tooltip).
+        expect(screen.getByText('Declined by Avi')).not.toHaveAttribute('title');
+        expect(screen.getAllByText('Reason: Too far away')).toHaveLength(1);
     });
 
     it('shows "declined by" without a reason and no tooltip', () => {
@@ -294,5 +304,44 @@ describe('Jobs page — editing a job', () => {
         userEvent.selectOptions(within(item).getByRole('combobox'), '7');
 
         await waitFor(() => expect(jobsAPI.assignTechnician).toHaveBeenCalledWith(1, 7));
+    });
+});
+
+// ─── Start / complete need a technician ──────────────────────────────────────
+
+describe('Jobs page — start and complete', () => {
+    const rowFor = async (title) => (await screen.findByText(title)).closest('li');
+
+    it('hides Start and Complete on jobs without a technician', async () => {
+        mockLoad([
+            makeJob({ id: 1, title: 'Unassigned scheduled' }),
+            makeJob({ id: 2, title: 'Unassigned in progress', status: 'in_progress' }),
+            makeJob({ id: 3, title: 'Assigned scheduled', worker_id: 7, worker: avi, assignment_status: 'pending' }),
+            makeJob({ id: 4, title: 'Assigned in progress', worker_id: 7, worker: avi, assignment_status: 'accepted', status: 'in_progress' }),
+        ]);
+        renderWithLanguage(<Jobs />);
+
+        const startOrComplete = { name: /^(Start Job|Complete)$/ };
+        expect(within(await rowFor('Unassigned scheduled')).queryByRole('button', startOrComplete)).not.toBeInTheDocument();
+        expect(within(await rowFor('Unassigned in progress')).queryByRole('button', startOrComplete)).not.toBeInTheDocument();
+        expect(within(await rowFor('Assigned scheduled')).getByRole('button', { name: 'Start Job' })).toBeInTheDocument();
+        expect(within(await rowFor('Assigned in progress')).getByRole('button', { name: 'Complete' })).toBeInTheDocument();
+    });
+
+    it.each([
+        ['the API says a technician is needed', { response: { status: 409, data: { error: 'Assign a technician first' } } },
+            'Assign a technician before starting or completing this job'],
+        ['any other failure', new Error('network'), 'Failed to update status'],
+    ])('explains when %s', async (_name, error, message) => {
+        const alert = jest.spyOn(window, 'alert').mockImplementation(() => {});
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        mockLoad([makeJob({ id: 3, title: 'Assigned scheduled', worker_id: 7, worker: avi, assignment_status: 'pending' })]);
+        jobsAPI.updateStatus.mockRejectedValue(error);
+        renderWithLanguage(<Jobs />);
+
+        await userEvent.click(within(await rowFor('Assigned scheduled')).getByRole('button', { name: 'Start Job' }));
+        await waitFor(() => expect(alert).toHaveBeenCalledWith(message));
+        alert.mockRestore();
+        console.error.mockRestore();
     });
 });

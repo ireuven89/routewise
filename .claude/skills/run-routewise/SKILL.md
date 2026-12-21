@@ -73,7 +73,6 @@ $S restart mobile                              # REQUIRED after editing app code
 - `--geo lat,lng` grants browser geolocation, which makes the "use my location" button work. `--viewport WxH` sets the screen size.
 - Selectors: React Native `testID` becomes `data-testid`, so use `page.getByTestId('post-job')`.
 - **Technician login locally:** `POST /workers/request-otp` returns `failed to send SMS` (no Twilio) and the UI stays on step 1, but the code *is* stored. Read it with `docker exec routewise-run-db psql -U routewise -tAc "select otp_code from worker_otps order by id desc limit 1"`, then `POST /api/v1/worker/verify-otp`. To see the jobs screens, put the returned `token` + `worker` into `localStorage` (the navigator polls it every second).
-- Creating a technician via `POST /workers` needs `"home_address_components":{}` in the body. Without it the API returns 500 (`invalid input syntax for type json`).
 
 ## Tests
 

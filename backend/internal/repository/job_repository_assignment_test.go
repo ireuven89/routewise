@@ -112,9 +112,10 @@ func TestJobRepository_AcceptAssignment(t *testing.T) {
 		{name: "exec error", state: execStubState{execErr: errors.New("conn reset")}, wantErr: true},
 		{name: "rows affected error", state: execStubState{rowsAffected: 1, rowsErr: errors.New("unsupported")}, wantOK: true, wantErr: true},
 	}
-	for i, tt := range tests {
+	for i := range tests {
+		tt := &tests[i]
 		t.Run(tt.name, func(t *testing.T) {
-			st := tt.state
+			st := execStubState{rowsAffected: tt.state.rowsAffected, execErr: tt.state.execErr, rowsErr: tt.state.rowsErr} // fresh lock per run
 			repo := newExecStubRepo(t, "accept-"+string(rune('a'+i)), &st)
 
 			ok, err := repo.AcceptAssignment(42, 10, 7)
@@ -169,9 +170,10 @@ func TestJobRepository_DeclineAssignment(t *testing.T) {
 		{name: "not this worker's scheduled job", reason: "x", state: execStubState{rowsAffected: 0}, wantOK: false},
 		{name: "exec error", reason: "x", state: execStubState{execErr: errors.New("boom")}, wantErr: true},
 	}
-	for i, tt := range tests {
+	for i := range tests {
+		tt := &tests[i]
 		t.Run(tt.name, func(t *testing.T) {
-			st := tt.state
+			st := execStubState{rowsAffected: tt.state.rowsAffected, execErr: tt.state.execErr, rowsErr: tt.state.rowsErr} // fresh lock per run
 			repo := newExecStubRepo(t, "decline-"+string(rune('a'+i)), &st)
 
 			ok, err := repo.DeclineAssignment(42, 10, 7, tt.reason)
@@ -222,9 +224,10 @@ func TestJobRepository_AssignTechnician(t *testing.T) {
 		{name: "unassign", tech: nil, state: execStubState{rowsAffected: 1}, wantTech: nil},
 		{name: "job not found in organization", tech: &tech, state: execStubState{rowsAffected: 0}, wantErr: true, wantTech: int64(12)},
 	}
-	for i, tt := range tests {
+	for i := range tests {
+		tt := &tests[i]
 		t.Run(tt.name, func(t *testing.T) {
-			st := tt.state
+			st := execStubState{rowsAffected: tt.state.rowsAffected, execErr: tt.state.execErr, rowsErr: tt.state.rowsErr} // fresh lock per run
 			repo := newExecStubRepo(t, "assign-"+string(rune('a'+i)), &st)
 
 			err := repo.AssignTechnician(42, 10, tt.tech)
