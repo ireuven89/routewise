@@ -151,6 +151,7 @@ func newRouter(db *sql.DB) *gin.Engine {
 	orgRepo := repository.NewOrganizationRepository(db)
 	serviceRequestRepo := repository.NewServiceRequestRepository(db, customerRepo, jobRepo)
 	serviceRequestNotificationRepo := repository.NewServiceRequestNotificationRepository(db)
+	paymentRepo := repository.NewPaymentRepository(db)
 
 	authService := service.NewAuthService(workerRepo, otpRepo, userRepo, orgRepo)
 	jobService := service.NewJobService(jobRepo, workerRepo)
@@ -158,6 +159,7 @@ func newRouter(db *sql.DB) *gin.Engine {
 	providerService := service.NewProviderService(orgRepo)
 	serviceRequestService := service.NewServiceRequestService(
 		serviceRequestRepo, serviceRequestNotificationRepo, notifier, "http://frontend.test")
+	paymentService := service.NewPaymentService(paymentRepo, jobRepo, service.ManualGateway{})
 
 	h := handlers.NewHandlers(
 		handlers.NewAuthHandler(authService),
@@ -170,6 +172,7 @@ func newRouter(db *sql.DB) *gin.Engine {
 		handlers.NewProviderHandler(providerService, ""),
 		handlers.NewDashboardHandler(jobService),
 		handlers.NewServiceRequestHandler(serviceRequestService, "http://frontend.test"),
+		handlers.NewPaymentHandler(paymentService),
 	)
 
 	router := gin.New()
