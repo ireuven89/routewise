@@ -7,6 +7,7 @@ import { jobs } from '../../services/api';
 import { colors, theme } from '../../theme/colors';
 import { useLanguage, useRTL } from '../../i18n/LanguageContext';
 import { notify } from '../../utils/confirm';
+import { isOpenOffer } from '../../utils/assignment';
 
 const ProjectDetailScreen = ({ navigation, route }) => {
   const { jobId } = route.params;
@@ -200,7 +201,7 @@ const ProjectDetailScreen = ({ navigation, route }) => {
         </View>
 
         {/* Respond to the assignment, then work it */}
-        {job.assignment_status === 'pending' ? (
+        {isOpenOffer(job) ? (
           <View style={styles.offerCard} testID="assignment-offer">
             <Text style={[styles.offerTitle, rtl.text]}>🔔 {t('projectDetail.newAssignment')}</Text>
             <Text style={[styles.offerSub, rtl.text]}>{t('projectDetail.newAssignmentSub')}</Text>

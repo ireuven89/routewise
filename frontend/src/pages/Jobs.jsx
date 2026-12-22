@@ -10,10 +10,12 @@ import { useAuth } from '../context/AuthContext';
 import JobModal from '../components/JobModal';
 import { FaBriefcase, FaCalendarAlt, FaWrench } from 'react-icons/fa';
 
+const isClosed = (job) => job.status === 'completed' || job.status === 'cancelled';
+
 // A job still needs someone when it has no technician and isn't finished (this includes
 // jobs a technician declined and jobs won through find-service bidding).
 export const needsTechnician = (job) =>
-    !job.worker_id && job.status !== 'completed' && job.status !== 'cancelled';
+    !job.worker_id && !isClosed(job);
 
 const Jobs = () => {
     const { t } = useLanguage();
@@ -104,7 +106,9 @@ const Jobs = () => {
             await loadData();
         } catch (error) {
             console.error('Failed to update status:', error);
-            alert(t('jobs.failedStatus'));
+            alert(error.response?.data?.error === 'Assign a technician first'
+                ? t('jobs.assignFirst')
+                : t('jobs.failedStatus'));
         }
     };
 
@@ -327,7 +331,8 @@ const JobItem = ({ job, technicians, onEdit, onDelete, onAssignTechnician, onUpd
 
                     <AssignmentBadge job={job} />
 
-                    {job.status === 'scheduled' && (
+                    {/* Work can't start or finish until someone is on the job (the API enforces it too). */}
+                    {job.status === 'scheduled' && job.worker_id && (
                         <button
                             onClick={() => onUpdateStatus(job.id, 'in_progress')}
                             className="text-xs bg-amber-500 hover:bg-amber-600 text-white px-3 py-1 rounded-lg font-semibold transition-colors"
@@ -335,7 +340,7 @@ const JobItem = ({ job, technicians, onEdit, onDelete, onAssignTechnician, onUpd
                             {t('jobs.startJob')}
                         </button>
                     )}
-                    {job.status === 'in_progress' && (
+                    {job.status === 'in_progress' && job.worker_id && (
                         <button
                             onClick={() => onUpdateStatus(job.id, 'completed')}
                             className="text-xs bg-emerald-500 hover:bg-emerald-600 text-white px-3 py-1 rounded-lg font-semibold transition-colors"
@@ -382,7 +387,8 @@ export const AssignmentBadge = ({ job }) => {
         return (
             <>
                 {job.assignment_status === 'pending'
-                    ? tag('bg-gray-100 text-gray-600', `⏳ ${t('jobs.waitingFor', { name })}`)
+                    // A cancelled/completed job can keep a stale pending offer: nobody is waiting on it.
+                    ? (isClosed(job) ? null : tag('bg-gray-100 text-gray-600', `⏳ ${t('jobs.waitingFor', { name })}`))
                     : tag('bg-emerald-50 text-emerald-700', `✓ ${t('jobs.accepted', { name })}`)}
                 {fromBid}
             </>
@@ -392,11 +398,7 @@ export const AssignmentBadge = ({ job }) => {
     return (
         <>
             {tag('bg-amber-50 text-amber-700', `⚠ ${t('jobs.needsTechnician')}`)}
-            {job.declined_by_name && tag(
-                'bg-red-50 text-red-700',
-                t('jobs.declinedBy', { name: job.declined_by_name }),
-                job.decline_reason ? t('jobs.declineReason', { reason: job.decline_reason }) : undefined,
-            )}
+            {job.declined_by_name && tag('bg-red-50 text-red-700', t('jobs.declinedBy', { name: job.declined_by_name }))}
             {job.decline_reason && (
                 <span className="text-xs text-red-600">{t('jobs.declineReason', { reason: job.decline_reason })}</span>
             )}

@@ -14,7 +14,7 @@ import (
 var CustomerNotFoundError = errors.New("customer not found")
 
 type customerDB struct {
-	ID             uint      `sql:"id""`
+	ID             uint      `sql:"id"`
 	OrganizationID uint      `sql:"organization_id" `
 	CreatedBy      *uint     `sql:"created_by"`
 	Name           string    `sql:"name" `

@@ -208,6 +208,7 @@ const he = {
         failedDelete: 'נכשל מחיקת עבודה',
         failedAssign: 'נכשל הקצאת טכנאי',
         failedStatus: 'נכשל עדכון הסטטוס',
+        assignFirst: 'יש לשבץ טכנאי לפני התחלת העבודה או סיומה',
         scheduled: 'מתוכנן:',
         unassigned: 'לא הוקצא',
         startJob: 'התחילו עבודה',

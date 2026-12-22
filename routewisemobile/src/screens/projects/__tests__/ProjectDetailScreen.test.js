@@ -98,6 +98,19 @@ describe('ProjectDetailScreen — pending offer', () => {
   });
 });
 
+describe('ProjectDetailScreen — closed job with a stale offer', () => {
+  it.each(['cancelled', 'completed'])('shows no offer card and no actions on a %s job', async (status) => {
+    jobs.getJobDetails.mockResolvedValue(makeJob({ status }));
+    renderScreen();
+
+    expect(await screen.findByText('Fix AC')).toBeTruthy();
+    expect(screen.queryByTestId('assignment-offer')).toBeNull();
+    expect(screen.queryByTestId('accept-job')).toBeNull();
+    expect(screen.queryByTestId('start-job')).toBeNull();
+    expect(screen.queryByTestId('complete-job')).toBeNull();
+  });
+});
+
 describe('ProjectDetailScreen — declining', () => {
   it('opens the decline dialog only after pressing decline', async () => {
     jobs.getJobDetails.mockResolvedValue(makeJob());

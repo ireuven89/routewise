@@ -207,6 +207,7 @@ const en = {
         failedDelete: 'Failed to delete job',
         failedAssign: 'Failed to assign technician',
         failedStatus: 'Failed to update status',
+        assignFirst: 'Assign a technician before starting or completing this job',
         scheduled: 'Scheduled:',
         unassigned: 'Unassigned',
         startJob: 'Start Job',

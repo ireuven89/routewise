@@ -22,6 +22,8 @@ var (
 	ErrMustAcceptFirst = errors.New("accept the job first")
 	// ErrInvalidTransition: a technician tried a status change their job's current status doesn't allow.
 	ErrInvalidTransition = errors.New("job status does not allow this change")
+	// ErrNoTechnician: the job can't be started or completed until a technician is assigned.
+	ErrNoTechnician = errors.New("assign a technician first")
 )
 
 // Statuses a technician may move their own job to (owners can set any valid status).
@@ -281,6 +283,16 @@ func (s *JobSvc) UpdateStatus(id, organizationID uint, status string) error {
 	jobStatus := models.JobStatus(status)
 	if !validJobStatuses[jobStatus] {
 		return ErrInvalidStatus
+	}
+	// Owners may override acceptance, but work can't start or finish with nobody on the job.
+	if jobStatus == models.StatusInProgress || jobStatus == models.StatusCompleted {
+		job, err := s.repo.FindByID(id, organizationID)
+		if err != nil {
+			return err
+		}
+		if job.TechnicianID == nil {
+			return ErrNoTechnician
+		}
 	}
 	return s.repo.UpdateStatus(id, organizationID, jobStatus)
 }

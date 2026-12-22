@@ -285,6 +285,8 @@ func (h *JobHandler) UpdateStatus(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "Accept the job first"})
 		case errors.Is(err, service.ErrInvalidTransition):
 			c.JSON(http.StatusConflict, gin.H{"error": "Job status does not allow this change"})
+		case errors.Is(err, service.ErrNoTechnician):
+			c.JSON(http.StatusConflict, gin.H{"error": "Assign a technician first"})
 		default:
 			sentry.CaptureException(err)
 			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update status"})
