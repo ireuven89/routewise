@@ -5,6 +5,7 @@ import { jobs, storage } from '../../services/api';
 import { colors, theme } from '../../theme/colors';
 import { useLanguage, useRTL } from '../../i18n/LanguageContext';
 import LanguageToggle from '../../components/LanguageToggle';
+import { isOpenOffer } from '../../utils/assignment';
 
 const ProjectsListScreen = () => {
   const navigation = useNavigation();
@@ -27,7 +28,7 @@ const ProjectsListScreen = () => {
       const response = await jobs.getMyJobs();
       // Offers waiting for an answer first.
       const list = [...(response || [])];
-      list.sort((a, b) => (b.assignment_status === 'pending') - (a.assignment_status === 'pending'));
+      list.sort((a, b) => isOpenOffer(b) - isOpenOffer(a));
       setJobsList(list);
     } catch (err) {
       console.error('Failed to load jobs:', err);
@@ -72,7 +73,7 @@ const ProjectsListScreen = () => {
       style={styles.jobCard}
       onPress={() => navigation.navigate('ProjectDetail', { jobId: item.id })}
     >
-      {item.assignment_status === 'pending' && (
+      {isOpenOffer(item) && (
         <View style={[styles.newBadge, rtl.isRTL && { alignSelf: 'flex-end' }]} testID={`new-${item.id}`}>
           <Text style={styles.newBadgeText}>🔔 {t('projects.newRespond')}</Text>
         </View>

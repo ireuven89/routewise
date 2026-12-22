@@ -493,6 +493,42 @@ func TestJobSvc_UpdateStatus_MissingJobIsNotFound(t *testing.T) {
 	}
 }
 
+// Owner UpdateStatus: owners may skip acceptance, but can't start or complete a job nobody is
+// assigned to. Cancelling or rescheduling an unassigned job is still fine.
+func TestJobSvc_UpdateStatus_RequiresTechnicianToWork(t *testing.T) {
+	tests := []struct {
+		name     string
+		status   string
+		job      jobState
+		wantErr  error
+		wantExec bool
+	}{
+		{name: "start unassigned job", status: "in_progress", job: jobState{status: models.StatusScheduled}, wantErr: ErrNoTechnician},
+		{name: "complete unassigned job", status: "completed", job: jobState{status: models.StatusInProgress}, wantErr: ErrNoTechnician},
+		{name: "start assigned but unaccepted job (owner override)", status: "in_progress",
+			job: jobState{status: models.StatusScheduled, technicianID: uintPtr(testWorkerID), assignment: pending}, wantExec: true},
+		{name: "complete accepted job", status: "completed",
+			job: jobState{status: models.StatusInProgress, technicianID: uintPtr(testWorkerID), assignment: assignmentPtr(models.AssignmentAccepted)}, wantExec: true},
+		{name: "cancel unassigned job", status: "cancelled", job: jobState{status: models.StatusScheduled}, wantExec: true},
+		{name: "reschedule unassigned job", status: "scheduled", job: jobState{status: models.StatusCancelled}, wantExec: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			st := &jobDBState{jobRow: tt.job.row(testJobID, testOrgID), execRows: 1}
+			err := newJobSvcWithFakeDB(t, st, nil).UpdateStatus(testJobID, testOrgID, tt.status)
+			if tt.wantErr == nil && err != nil {
+				t.Fatalf("unexpected err: %v", err)
+			}
+			if tt.wantErr != nil && !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if got := len(st.execs) > 0; got != tt.wantExec {
+				t.Fatalf("update executed = %v, want %v", got, tt.wantExec)
+			}
+		})
+	}
+}
+
 // -----------------------------------------------------------------------
 // GetByIDForWorker
 // -----------------------------------------------------------------------
