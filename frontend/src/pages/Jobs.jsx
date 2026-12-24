@@ -1,6 +1,8 @@
 import { useState, useEffect } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { jobsAPI, customersAPI, workersAPI } from '../api/client';
+import { jobsAPI, customersAPI, workersAPI, paymentsAPI } from '../api/client';
+import { JobPaymentControl } from '../components/PaymentControls';
+import { latestPaymentByJob } from '../utils/money';
 import Layout from '../components/Layout';
 import { format } from 'date-fns';
 import { useLanguage } from '../context/LanguageContext';
@@ -24,6 +26,7 @@ const Jobs = () => {
     const [jobs, setJobs] = useState([]);
     const [customers, setCustomers] = useState([]);
     const [workers, setWorkers] = useState([]);
+    const [paymentsByJob, setPaymentsByJob] = useState({});
     const [loading, setLoading] = useState(true);
     const [filter, setFilter] = useState(searchParams.get('filter') || 'all');
     const [showCreateModal, setShowCreateModal] = useState(false);
@@ -31,7 +34,18 @@ const Jobs = () => {
 
     useEffect(() => {
         loadData();
+        loadPayments();
     }, []);
+
+    // Payments load on their own so a payments failure never hides the jobs list.
+    const loadPayments = async () => {
+        try {
+            const res = await paymentsAPI.getAll();
+            setPaymentsByJob(latestPaymentByJob(res.data));
+        } catch (error) {
+            console.error('Failed to load payments:', error);
+        }
+    };
 
     const loadData = async () => {
         try {
@@ -217,6 +231,8 @@ const Jobs = () => {
                                     onDelete={() => handleDeleteJob(job.id)}
                                     onAssignTechnician={handleAssignTechnician}
                                     onUpdateStatus={handleUpdateStatus}
+                                    payment={paymentsByJob[job.id]}
+                                    onPaymentChanged={loadPayments}
                                 />
                             ))}
                         </ul>
@@ -247,7 +263,7 @@ const Jobs = () => {
 };
 
 // ─── JobItem ──────────────────────────────────────────────────────────────────
-const JobItem = ({ job, technicians, onEdit, onDelete, onAssignTechnician, onUpdateStatus }) => {
+const JobItem = ({ job, technicians, onEdit, onDelete, onAssignTechnician, onUpdateStatus, payment, onPaymentChanged }) => {
     const { t } = useLanguage();
 
     const statusConfig = {
@@ -332,6 +348,8 @@ const JobItem = ({ job, technicians, onEdit, onDelete, onAssignTechnician, onUpd
                             {t('jobs.complete')}
                         </button>
                     )}
+
+                    <JobPaymentControl job={job} payment={payment} onChanged={onPaymentChanged} />
 
                     <button
                         onClick={onEdit}

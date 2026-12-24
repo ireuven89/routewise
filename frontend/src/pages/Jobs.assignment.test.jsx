@@ -12,7 +12,7 @@ import '@testing-library/jest-dom';
 
 import Jobs, { AssignmentBadge, needsTechnician } from './Jobs';
 import { LanguageProvider } from '../context/LanguageContext';
-import { jobsAPI, customersAPI, workersAPI } from '../api/client';
+import { jobsAPI, customersAPI, workersAPI, paymentsAPI } from '../api/client';
 
 jest.mock('../api/client', () => ({
     jobsAPI: {
@@ -25,6 +25,7 @@ jest.mock('../api/client', () => ({
     },
     customersAPI: { getAll: jest.fn() },
     workersAPI: { getAll: jest.fn() },
+    paymentsAPI: { getAll: jest.fn(), requestForJob: jest.fn(), markPaid: jest.fn() },
 }));
 
 // Layout pulls in Navbar/AuthContext; it isn't what these tests are about.
@@ -61,6 +62,7 @@ beforeEach(() => {
     localStorage.clear();
     localStorage.setItem('language', 'en');
     jest.clearAllMocks();
+    paymentsAPI.getAll.mockResolvedValue({ data: [] });
 });
 
 // ─── needsTechnician ─────────────────────────────────────────────────────────
@@ -304,6 +306,61 @@ describe('Jobs page — editing a job', () => {
         userEvent.selectOptions(within(item).getByRole('combobox'), '7');
 
         await waitFor(() => expect(jobsAPI.assignTechnician).toHaveBeenCalledWith(1, 7));
+    });
+});
+
+// ─── Jobs page: payments ─────────────────────────────────────────────────────
+
+describe('Jobs page — payments', () => {
+    const doneJob = makeJob({ id: 5, title: 'Done job', status: 'completed', price: 300, worker_id: 7, worker: avi });
+    const billedJob = makeJob({ id: 6, title: 'Billed job', status: 'completed', price: 450.5, worker_id: 7, worker: avi });
+
+    it('offers "Request payment" on a completed job and requests it', async () => {
+        mockLoad([doneJob, pageJobs[3]]);
+        paymentsAPI.requestForJob.mockResolvedValue({});
+        renderWithLanguage(<Jobs />);
+
+        const done = (await screen.findByText('Done job')).closest('li');
+        const inProgress = screen.getByText('Accepted job').closest('li');
+        expect(within(inProgress).queryByRole('button', { name: 'Request payment' })).not.toBeInTheDocument();
+
+        userEvent.click(within(done).getByRole('button', { name: 'Request payment' }));
+
+        await waitFor(() => expect(paymentsAPI.requestForJob).toHaveBeenCalledWith(5, undefined));
+        // payments reload after the request
+        await waitFor(() => expect(paymentsAPI.getAll).toHaveBeenCalledTimes(2));
+    });
+
+    it('shows the newest payment per job: pending badge with "Mark paid"', async () => {
+        mockLoad([doneJob, billedJob]);
+        paymentsAPI.getAll.mockResolvedValue({
+            data: [
+                { id: 22, job_id: 6, status: 'pending', amount_agorot: 45050, refunded_agorot: 0, method: null },
+                { id: 21, job_id: 6, status: 'cancelled', amount_agorot: 45050, refunded_agorot: 0, method: null },
+            ],
+        });
+        renderWithLanguage(<Jobs />);
+
+        const billed = (await screen.findByText('Billed job')).closest('li');
+        expect(await within(billed).findByTestId('payment-status-22')).toHaveTextContent('Awaiting payment ₪450.50');
+        expect(within(billed).getByRole('button', { name: 'Mark paid' })).toBeInTheDocument();
+        expect(within(billed).queryByRole('button', { name: 'Request payment' })).not.toBeInTheDocument();
+        expect(screen.queryByTestId('payment-status-21')).not.toBeInTheDocument();
+
+        const done = screen.getByText('Done job').closest('li');
+        expect(within(done).getByRole('button', { name: 'Request payment' })).toBeInTheDocument();
+    });
+
+    it('still shows jobs when loading payments fails', async () => {
+        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+        mockLoad([doneJob]);
+        paymentsAPI.getAll.mockRejectedValue(new Error('network'));
+        renderWithLanguage(<Jobs />);
+
+        const done = (await screen.findByText('Done job')).closest('li');
+        expect(within(done).getByRole('button', { name: 'Request payment' })).toBeInTheDocument();
+        await waitFor(() => expect(consoleError).toHaveBeenCalledWith('Failed to load payments:', expect.any(Error)));
+        consoleError.mockRestore();
     });
 });
 
