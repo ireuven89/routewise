@@ -24,6 +24,8 @@ type mockBillingService struct {
 	MarkStatementPaidFunc func(id uint, reference, by string) (*models.FeeStatement, error)
 	OrganizationFeesFunc  func(orgID uint) (*service.OrganizationFees, error)
 	UnpaidJobsFunc        func(orgID uint) (*service.UnpaidJobs, error)
+	StartCheckoutFunc     func(orgID, statementID uint, createdBy *uint, payerEmail string) (*models.FeeCheckout, error)
+	CheckoutWebhookFunc   func(provider string, header http.Header, body []byte) error
 }
 
 func (m *mockBillingService) IssueStatements(_ context.Context, year int, month time.Month) ([]*models.FeeStatement, error) {
@@ -43,6 +45,12 @@ func (m *mockBillingService) OrganizationFees(_ context.Context, orgID uint) (*s
 }
 func (m *mockBillingService) UnpaidJobs(_ context.Context, orgID uint) (*service.UnpaidJobs, error) {
 	return m.UnpaidJobsFunc(orgID)
+}
+func (m *mockBillingService) StartCheckout(_ context.Context, orgID, statementID uint, createdBy *uint, payerEmail string) (*models.FeeCheckout, error) {
+	return m.StartCheckoutFunc(orgID, statementID, createdBy, payerEmail)
+}
+func (m *mockBillingService) HandleCheckoutWebhook(_ context.Context, provider string, header http.Header, body []byte) error {
+	return m.CheckoutWebhookFunc(provider, header, body)
 }
 
 const billingAdminEmail = "admin@routewise.co.il"

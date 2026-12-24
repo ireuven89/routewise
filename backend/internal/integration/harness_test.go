@@ -162,7 +162,10 @@ func newRouter(db *sql.DB) *gin.Engine {
 	serviceRequestService := service.NewServiceRequestService(
 		serviceRequestRepo, serviceRequestNotificationRepo, notifier, "http://frontend.test")
 	paymentService := service.NewPaymentService(paymentRepo, jobRepo, service.ManualGateway{})
-	billingService := service.NewBillingService(feeStatementRepo, service.BillingConfig{})
+	billingService := service.NewBillingService(feeStatementRepo, service.BillingConfig{
+		Checkout:          testCheckout,
+		CheckoutReturnURL: "http://frontend.test/payments?fee_checkout=returned",
+	})
 
 	admins := middleware.ParsePlatformAdmins(platformAdminEmail)
 	authHandler := handlers.NewAuthHandler(authService)

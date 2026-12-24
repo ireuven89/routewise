@@ -64,6 +64,43 @@ func (h *BillingHandler) OrganizationStatement(c *gin.Context) {
 	c.JSON(http.StatusOK, st)
 }
 
+// StartCheckout handles POST /payments/fees/statements/:id/checkout ("Pay now"): opens the
+// payment provider's page for an open statement and returns its URL.
+func (h *BillingHandler) StartCheckout(c *gin.Context) {
+	id, ok := uintParam(c, "id", "Invalid statement ID")
+	if !ok {
+		return
+	}
+	createdBy := c.GetUint("organization_user_id")
+	co, err := h.service.StartCheckout(c.Request.Context(), c.GetUint("organization_id"), id, &createdBy, c.GetString("user_email"))
+	if err != nil {
+		h.fail(c, err)
+		return
+	}
+	c.JSON(http.StatusOK, co)
+}
+
+// CheckoutWebhook handles POST /public/billing/webhooks/:provider (called by the payment
+// provider when a fee checkout is paid or fails).
+func (h *BillingHandler) CheckoutWebhook(c *gin.Context) {
+	body, err := io.ReadAll(io.LimitReader(c.Request.Body, maxWebhookBody))
+	if err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "unreadable body"})
+		return
+	}
+	err = h.service.HandleCheckoutWebhook(c.Request.Context(), c.Param("provider"), c.Request.Header, body)
+	switch {
+	case err == nil:
+		c.JSON(http.StatusOK, gin.H{"received": true})
+	case errors.Is(err, service.ErrUnknownFeeCheckoutProvider):
+		c.JSON(http.StatusNotFound, gin.H{"error": "Unknown payment provider"})
+	default:
+		// 5xx makes the provider retry, which is what we want for transient failures.
+		sentry.CaptureException(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to process webhook"})
+	}
+}
+
 // OrganizationUnpaidJobs handles GET /payments/unpaid-jobs: completed jobs with no payment.
 func (h *BillingHandler) OrganizationUnpaidJobs(c *gin.Context) {
 	h.unpaidJobs(c, c.GetUint("organization_id"))
@@ -168,6 +205,8 @@ func (h *BillingHandler) fail(c *gin.Context, err error) {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Fee statement not found"})
 	case errors.Is(err, service.ErrFeeStatementAlreadyPaid):
 		c.JSON(http.StatusConflict, gin.H{"error": "Fee statement is already paid"})
+	case errors.Is(err, service.ErrOnlinePaymentUnavailable):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": "Online payment isn't available"})
 	case errors.Is(err, service.ErrPeriodNotOver):
 		c.JSON(http.StatusBadRequest, gin.H{"error": "Statements can only be issued for a month that has ended"})
 	default:
