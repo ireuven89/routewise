@@ -12,8 +12,10 @@ import (
 
 var (
 	// ErrJobNotFound is the repository's sentinel, so "not found" from either layer matches.
-	ErrJobNotFound   = repository.ErrJobNotFound
-	ErrInvalidStatus = errors.New("invalid status")
+	ErrJobNotFound = repository.ErrJobNotFound
+	// ErrJobHasPayments: payments are financial records, so a job with payments can't be deleted.
+	ErrJobHasPayments = repository.ErrJobHasPayments
+	ErrInvalidStatus  = errors.New("invalid status")
 	// ErrInvalidTechnician: the technician doesn't exist in this organization or is inactive.
 	ErrInvalidTechnician = errors.New("invalid technician")
 	// ErrInvalidAssignmentState: e.g. accepting a job that isn't a pending offer.

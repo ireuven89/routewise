@@ -119,7 +119,7 @@ const Jobs = () => {
             await loadData();
         } catch (error) {
             console.error('Failed to delete job:', error);
-            alert(t('jobs.failedDelete'));
+            alert(t(error.response?.status === 409 ? 'jobs.deleteHasPayments' : 'jobs.failedDelete'));
         }
     };
 

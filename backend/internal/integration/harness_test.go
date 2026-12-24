@@ -34,6 +34,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ireuven89/routewise/internal/api"
 	"github.com/ireuven89/routewise/internal/api/handlers"
+	"github.com/ireuven89/routewise/internal/api/middleware"
 	"github.com/ireuven89/routewise/internal/repository"
 	"github.com/ireuven89/routewise/internal/service"
 	_ "github.com/lib/pq"
@@ -152,6 +153,7 @@ func newRouter(db *sql.DB) *gin.Engine {
 	serviceRequestRepo := repository.NewServiceRequestRepository(db, customerRepo, jobRepo)
 	serviceRequestNotificationRepo := repository.NewServiceRequestNotificationRepository(db)
 	paymentRepo := repository.NewPaymentRepository(db)
+	feeStatementRepo := repository.NewFeeStatementRepository(db)
 
 	authService := service.NewAuthService(workerRepo, otpRepo, userRepo, orgRepo)
 	jobService := service.NewJobService(jobRepo, workerRepo)
@@ -160,9 +162,14 @@ func newRouter(db *sql.DB) *gin.Engine {
 	serviceRequestService := service.NewServiceRequestService(
 		serviceRequestRepo, serviceRequestNotificationRepo, notifier, "http://frontend.test")
 	paymentService := service.NewPaymentService(paymentRepo, jobRepo, service.ManualGateway{})
+	billingService := service.NewBillingService(feeStatementRepo, service.BillingConfig{})
+
+	admins := middleware.ParsePlatformAdmins(platformAdminEmail)
+	authHandler := handlers.NewAuthHandler(authService)
+	authHandler.PlatformAdmins = admins
 
 	h := handlers.NewHandlers(
-		handlers.NewAuthHandler(authService),
+		authHandler,
 		handlers.NewJobHandler(jobService),
 		handlers.NewCustomerHandler(customerService),
 		nil, // workers
@@ -173,6 +180,7 @@ func newRouter(db *sql.DB) *gin.Engine {
 		handlers.NewDashboardHandler(jobService),
 		handlers.NewServiceRequestHandler(serviceRequestService, "http://frontend.test"),
 		handlers.NewPaymentHandler(paymentService),
+		handlers.NewBillingHandler(billingService, admins),
 	)
 
 	router := gin.New()

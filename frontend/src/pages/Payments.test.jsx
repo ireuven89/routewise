@@ -14,6 +14,9 @@ jest.mock('../api/client', () => ({
         markPaid: jest.fn(),
         cancel: jest.fn(),
         refund: jest.fn(),
+        getFees: jest.fn(),
+        getFeeStatement: jest.fn(),
+        getUnpaidJobs: jest.fn(),
     },
 }));
 
@@ -58,6 +61,14 @@ const mockLoad = (payments = [makePayment()], summary = makeSummary()) => {
     paymentsAPI.getAll.mockResolvedValue({ data: payments });
     paymentsAPI.getSummary.mockResolvedValue({ data: summary });
 };
+
+// The fees and unpaid-jobs panels load on their own; by default nothing is billed or flagged.
+beforeEach(() => {
+    paymentsAPI.getFees.mockResolvedValue({
+        data: { currency: 'ILS', statements: [], open_fee_agorot: 0, unbilled_fee_agorot: 0, payment_instructions: '' },
+    });
+    paymentsAPI.getUnpaidJobs.mockResolvedValue({ data: { after_days: 7, jobs: [] } });
+});
 
 const now = new Date();
 const expectedFrom = format(new Date(now.getFullYear(), now.getMonth(), 1), 'yyyy-MM-dd');
@@ -257,7 +268,7 @@ describe('Payments page — actions', () => {
             await clickRefund();
 
             expect(window.prompt).toHaveBeenCalledWith('Amount to refund (₪), up to ₪60', '60');
-            await waitFor(() => expect(paymentsAPI.refund).toHaveBeenCalledWith(1, 2550));
+            await waitFor(() => expect(paymentsAPI.refund).toHaveBeenCalledWith(1, 2550, expect.any(String)));
             await waitFor(() => expect(paymentsAPI.getAll).toHaveBeenCalledTimes(2));
         });
 
@@ -267,7 +278,7 @@ describe('Payments page — actions', () => {
             window.prompt.mockReturnValue('60');
             renderPage();
             await clickRefund();
-            await waitFor(() => expect(paymentsAPI.refund).toHaveBeenCalledWith(1, 6000));
+            await waitFor(() => expect(paymentsAPI.refund).toHaveBeenCalledWith(1, 6000, expect.any(String)));
         });
 
         it('does nothing when the prompt is cancelled', async () => {
@@ -304,6 +315,59 @@ describe('Payments page — actions', () => {
 
             await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Enter a valid amount'));
             expect(paymentsAPI.getAll).toHaveBeenCalledTimes(1);
+        });
+
+        it('sends a fresh idempotency key with each refund', async () => {
+            mockLoad([paid]);
+            paymentsAPI.refund.mockResolvedValue({});
+            window.prompt.mockReturnValue('10');
+            renderPage();
+
+            await clickRefund();
+            await waitFor(() => expect(paymentsAPI.refund).toHaveBeenCalledTimes(1));
+            await waitFor(() => expect(paymentsAPI.getAll).toHaveBeenCalledTimes(2));
+            await clickRefund();
+            await waitFor(() => expect(paymentsAPI.refund).toHaveBeenCalledTimes(2));
+
+            const [first, second] = paymentsAPI.refund.mock.calls.map((c) => c[2]);
+            expect(first).toEqual(expect.any(String));
+            expect(first.length).toBeGreaterThan(0);
+            expect(first.length).toBeLessThanOrEqual(100);
+            expect(second).not.toBe(first);
+        });
+
+        it('resends the same key when the same refund is retried after a failure', async () => {
+            mockLoad([paid]);
+            paymentsAPI.refund
+                .mockRejectedValueOnce(new Error('timeout'))
+                .mockResolvedValueOnce({});
+            window.prompt.mockReturnValue('10');
+            renderPage();
+
+            await clickRefund();
+            await waitFor(() => expect(window.alert).toHaveBeenCalled());
+            await clickRefund();
+            await waitFor(() => expect(paymentsAPI.refund).toHaveBeenCalledTimes(2));
+
+            const [first, retry] = paymentsAPI.refund.mock.calls.map((c) => c[2]);
+            expect(retry).toBe(first);
+        });
+
+        it.each([
+            ['en', 'This refund was already sent with a different amount'],
+            ['he', 'ההחזר הזה כבר נשלח עם סכום אחר'],
+        ])('explains a reused idempotency key (%s)', async (language, message) => {
+            localStorage.setItem('language', language);
+            mockLoad([paid]);
+            paymentsAPI.refund.mockRejectedValue({
+                response: { status: 409, data: { error: 'Idempotency key already used for a different refund' } },
+            });
+            window.prompt.mockReturnValue('10');
+            renderPage();
+            const row = await screen.findByTestId('payment-row-1');
+            userEvent.click(within(row).getByRole('button', { name: language === 'en' ? 'Refund' : 'החזר' }));
+
+            await waitFor(() => expect(window.alert).toHaveBeenCalledWith(message));
         });
     });
 });

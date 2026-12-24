@@ -22,6 +22,12 @@ export const shekelsToAgorot = (input) => {
     return Math.round(n * 100);
 };
 
+// A fresh key for one refund attempt; resending the same request with it can't refund twice.
+export const newIdempotencyKey = () => {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') return crypto.randomUUID();
+    return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`;
+};
+
 // The payment that describes a job right now: the newest one (the API lists newest first).
 export const latestPaymentByJob = (payments) => {
     const byJob = {};

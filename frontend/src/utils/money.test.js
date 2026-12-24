@@ -1,4 +1,4 @@
-import { formatAgorot, shekelsToAgorot, latestPaymentByJob, PAYMENT_METHODS } from './money';
+import { formatAgorot, shekelsToAgorot, latestPaymentByJob, PAYMENT_METHODS, newIdempotencyKey } from './money';
 
 // Intl inserts bidi marks / non-breaking spaces in Hebrew output; strip them for comparisons.
 const plain = (s) => s.replace(/[\u200e\u200f\u00a0\u202f]/g, ' ').replace(/\s+/g, ' ').trim();
@@ -71,5 +71,44 @@ describe('latestPaymentByJob', () => {
 describe('PAYMENT_METHODS', () => {
     it('matches the methods the API accepts', () => {
         expect(PAYMENT_METHODS).toEqual(['bit', 'card', 'cash', 'bank_transfer', 'other']);
+    });
+});
+
+describe('newIdempotencyKey', () => {
+    const realCrypto = global.crypto;
+    afterEach(() => {
+        Object.defineProperty(global, 'crypto', { value: realCrypto, configurable: true, writable: true });
+    });
+
+    const setCrypto = (value) => Object.defineProperty(global, 'crypto', { value, configurable: true, writable: true });
+
+    it('uses crypto.randomUUID when available', () => {
+        const randomUUID = jest.fn(() => '3b241101-e2bb-4255-8caf-4136c566a962');
+        setCrypto({ randomUUID });
+        expect(newIdempotencyKey()).toBe('3b241101-e2bb-4255-8caf-4136c566a962');
+        expect(randomUUID).toHaveBeenCalledTimes(1);
+    });
+
+    it.each([
+        ['crypto is missing', undefined],
+        ['randomUUID is missing (older browsers, plain http)', {}],
+    ])('falls back when %s', (_name, value) => {
+        setCrypto(value);
+        const key = newIdempotencyKey();
+        expect(typeof key).toBe('string');
+        expect(key).toMatch(/^[0-9a-z]+-[0-9a-z]+-[0-9a-z]+$/);
+        expect(key.length).toBeGreaterThan(10);
+        expect(key.length).toBeLessThanOrEqual(100); // the API rejects longer keys
+    });
+
+    it('gives a different key each time, with and without randomUUID', () => {
+        const fallback = new Set();
+        setCrypto({});
+        for (let i = 0; i < 50; i++) fallback.add(newIdempotencyKey());
+        expect(fallback.size).toBe(50);
+
+        let n = 0;
+        setCrypto({ randomUUID: () => `uuid-${n++}` });
+        expect(newIdempotencyKey()).not.toBe(newIdempotencyKey());
     });
 });

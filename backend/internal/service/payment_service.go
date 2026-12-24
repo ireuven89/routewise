@@ -27,6 +27,8 @@ var (
 	ErrJobNotBillable = errors.New("job cannot be charged")
 	// ErrUnknownPaymentProvider: a webhook for a provider this server doesn't run.
 	ErrUnknownPaymentProvider = errors.New("unknown payment provider")
+	// ErrIdempotencyKeyReused: a refund was already recorded under this key, for another amount.
+	ErrIdempotencyKeyReused = errors.New("idempotency key was used for a different refund")
 )
 
 // paymentStore is the part of the payment repository the service uses.
@@ -40,8 +42,9 @@ type paymentStore interface {
 	MarkPaid(ctx context.Context, id uint, method *string, via models.CollectedVia, at time.Time) error
 	MarkFailed(ctx context.Context, id uint, at time.Time) error
 	Cancel(ctx context.Context, id, organizationID uint, at time.Time) error
-	AddRefund(ctx context.Context, id uint, amountAgorot int64, at time.Time) error
-	RecordEvent(ctx context.Context, paymentID *uint, provider, externalEventID, eventType string, payload []byte) (bool, error)
+	AddRefund(ctx context.Context, id uint, amountAgorot int64, idempotencyKey *string, createdBy *uint, at time.Time) (bool, error)
+	FindRefundByKey(ctx context.Context, paymentID uint, key string) (*models.PaymentRefund, error)
+	ApplyWebhook(ctx context.Context, w repository.WebhookRecord) (bool, error)
 }
 
 // jobFinder is the part of the job repository the payment service uses.
@@ -58,7 +61,9 @@ type PaymentService interface {
 	// MarkPaid records money the organization collected itself (cash, Bit to its own phone...).
 	MarkPaid(ctx context.Context, organizationID, id uint, method string) (*models.Payment, error)
 	Cancel(ctx context.Context, organizationID, id uint) (*models.Payment, error)
-	Refund(ctx context.Context, organizationID, id uint, amountAgorot int64) (*models.Payment, error)
+	// Refund records a refund. With an idempotencyKey, repeating the request (a retry or a
+	// double submit) returns the payment without refunding twice.
+	Refund(ctx context.Context, organizationID, id uint, amountAgorot int64, idempotencyKey string, createdBy *uint) (*models.Payment, error)
 	HandleWebhook(ctx context.Context, provider string, header http.Header, body []byte) error
 }
 
@@ -206,10 +211,24 @@ func (s *PaymentSvc) Cancel(ctx context.Context, organizationID, id uint) (*mode
 	return s.store.FindByID(ctx, id, organizationID)
 }
 
-func (s *PaymentSvc) Refund(ctx context.Context, organizationID, id uint, amountAgorot int64) (*models.Payment, error) {
+func (s *PaymentSvc) Refund(ctx context.Context, organizationID, id uint, amountAgorot int64, idempotencyKey string, createdBy *uint) (*models.Payment, error) {
 	p, err := s.store.FindByID(ctx, id, organizationID)
 	if err != nil {
 		return nil, err
+	}
+	var key *string
+	if idempotencyKey != "" {
+		key = &idempotencyKey
+		prev, err := s.store.FindRefundByKey(ctx, id, idempotencyKey)
+		switch {
+		case err == nil:
+			if prev.AmountAgorot != amountAgorot {
+				return nil, ErrIdempotencyKeyReused
+			}
+			return p, nil // already refunded under this key
+		case !errors.Is(err, repository.ErrRefundNotFound):
+			return nil, err
+		}
 	}
 	if p.Status != models.PaymentPaid {
 		return nil, ErrInvalidPaymentState
@@ -224,21 +243,25 @@ func (s *PaymentSvc) Refund(ctx context.Context, organizationID, id uint, amount
 			return nil, fmt.Errorf("payment %d was collected by %q, which this server doesn't run", p.ID, p.Provider)
 		}
 		// TODO(payme): reserve the refund in the DB before calling the gateway (and release it
-		// if the gateway fails), so two concurrent refunds can't both reach the gateway when
-		// only one fits. Harmless with ManualGateway, which never collects money.
+		// if the gateway fails), so two concurrent refunds can't both reach the gateway: today
+		// neither two refunds that together exceed the payment, nor two concurrent requests
+		// with the same idempotency key (both pass FindRefundByKey above), are stopped before
+		// the gateway call; AddRefund only stops the second one in the database. Harmless with
+		// ManualGateway, which never collects money.
 		if err := s.gateway.Refund(ctx, p, amountAgorot); err != nil {
 			return nil, fmt.Errorf("payment provider: %w", err)
 		}
 	}
-	if err := s.store.AddRefund(ctx, id, amountAgorot, s.now()); err != nil {
+	if _, err := s.store.AddRefund(ctx, id, amountAgorot, key, createdBy, s.now()); err != nil {
 		return nil, stateErr(err)
 	}
 	return s.store.FindByID(ctx, id, organizationID)
 }
 
-// HandleWebhook applies a gateway callback. Every event is recorded once (redeliveries are
-// acknowledged and ignored). Unknown payments are recorded and acknowledged too, so the
-// gateway doesn't retry forever.
+// HandleWebhook applies a gateway callback. The event is recorded and its change applied in
+// one transaction (see PaymentRepository.ApplyWebhook): a redelivered event is acknowledged
+// and ignored, and an event whose change failed to save is processed again on redelivery.
+// Unknown payments are recorded and acknowledged too, so the gateway doesn't retry forever.
 func (s *PaymentSvc) HandleWebhook(ctx context.Context, provider string, header http.Header, body []byte) error {
 	if provider != s.gateway.Name() {
 		return ErrUnknownPaymentProvider
@@ -248,49 +271,45 @@ func (s *PaymentSvc) HandleWebhook(ctx context.Context, provider string, header 
 		return err
 	}
 
-	var paymentID *uint
+	rec := repository.WebhookRecord{
+		Provider: provider, EventID: ev.EventID, EventType: string(ev.Type), Payload: ev.Payload, At: s.now(),
+	}
 	p, err := s.store.FindByExternalID(ctx, provider, ev.ExternalPaymentID)
 	switch {
 	case err == nil:
-		paymentID = &p.ID
+		rec.PaymentID = &p.ID
 	case !errors.Is(err, ErrPaymentNotFound):
 		return err
 	}
 
-	fresh, err := s.store.RecordEvent(ctx, paymentID, provider, ev.EventID, string(ev.Type), ev.Payload)
-	if err != nil {
-		return err
-	}
-	if !fresh || p == nil {
-		if p == nil {
-			log.Printf("payments: %s webhook %s for unknown payment %q", provider, ev.EventID, ev.ExternalPaymentID)
-		}
-		return nil
-	}
-
-	now := s.now()
 	switch ev.Type {
 	case GatewayEventPaid:
-		var method *string
+		rec.Action = repository.WebhookMarkPaid
 		if ev.Method != "" {
 			m := string(ev.Method)
-			method = &m
+			rec.Method = &m
 		}
-		err = s.store.MarkPaid(ctx, p.ID, method, models.CollectedViaGateway, now)
 	case GatewayEventFailed:
-		err = s.store.MarkFailed(ctx, p.ID, now)
+		rec.Action = repository.WebhookMarkFailed
 	case GatewayEventRefunded:
 		// Refunds are started from RouteWise (Refund), which records them already; the
 		// gateway's confirmation is kept in payment_events for audit only, so it isn't
 		// counted twice.
-		return nil
 	}
-	if errors.Is(err, repository.ErrPaymentStateChanged) {
+
+	fresh, err := s.store.ApplyWebhook(ctx, rec)
+	switch {
+	case errors.Is(err, repository.ErrPaymentStateChanged):
 		// e.g. "paid" arrives after the organization cancelled or marked it paid by hand.
 		log.Printf("payments: %s event %s (%s) ignored, payment %d is %s", provider, ev.EventID, ev.Type, p.ID, p.Status)
 		return nil
+	case err != nil:
+		return err
 	}
-	return err
+	if fresh && p == nil {
+		log.Printf("payments: %s webhook %s for unknown payment %q", provider, ev.EventID, ev.ExternalPaymentID)
+	}
+	return nil
 }
 
 func stateErr(err error) error {

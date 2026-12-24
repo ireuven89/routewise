@@ -28,6 +28,8 @@ type fakePaymentStore struct {
 	markPaidErr, markFailedErr, cancelErr, refundErr, evErr error
 	findByExternalErr                                       error
 	duplicateEvent                                          bool
+	findRefundErr                                           error
+	refundKeys                                              map[string]int64
 
 	listFilters []repository.PaymentFilters
 	events      []recordedEvent
@@ -35,6 +37,17 @@ type fakePaymentStore struct {
 	markFailed  []uint
 	refunds     []int64
 	setRef      []setRefCall
+	// refundArgs records the idempotency key and creator passed to each AddRefund;
+	// findRefundCalls the (payment, key) of each FindRefundByKey.
+	refundArgs      []refundArg
+	findRefundCalls []refundArg
+	webhooks        []repository.WebhookRecord // every ApplyWebhook call
+}
+
+type refundArg struct {
+	paymentID uint
+	key       *string
+	createdBy *uint
 }
 
 type recordedEvent struct {
@@ -166,25 +179,63 @@ func (s *fakePaymentStore) Cancel(_ context.Context, id, orgID uint, _ time.Time
 	return nil
 }
 
-func (s *fakePaymentStore) AddRefund(_ context.Context, id uint, amount int64, _ time.Time) error {
+func (s *fakePaymentStore) AddRefund(_ context.Context, id uint, amount int64, key *string, createdBy *uint, _ time.Time) (bool, error) {
 	s.refunds = append(s.refunds, amount)
+	s.refundArgs = append(s.refundArgs, refundArg{paymentID: id, key: key, createdBy: createdBy})
 	if s.refundErr != nil {
-		return s.refundErr
+		return false, s.refundErr
+	}
+	if key != nil {
+		if s.refundKeys == nil {
+			s.refundKeys = map[string]int64{}
+		}
+		s.refundKeys[*key] = amount
 	}
 	p := s.payments[id]
 	p.RefundedAgorot += amount
 	if p.RefundedAgorot == p.AmountAgorot {
 		p.Status = models.PaymentRefunded
 	}
-	return nil
+	return false, nil
 }
 
-func (s *fakePaymentStore) RecordEvent(_ context.Context, paymentID *uint, provider, eventID, eventType string, _ []byte) (bool, error) {
+func (s *fakePaymentStore) FindRefundByKey(_ context.Context, paymentID uint, key string) (*models.PaymentRefund, error) {
+	s.findRefundCalls = append(s.findRefundCalls, refundArg{paymentID: paymentID, key: &key})
+	if s.findRefundErr != nil {
+		return nil, s.findRefundErr
+	}
+	amount, ok := s.refundKeys[key]
+	if !ok {
+		return nil, repository.ErrRefundNotFound
+	}
+	return &models.PaymentRefund{PaymentID: paymentID, AmountAgorot: amount, IdempotencyKey: &key}, nil
+}
+
+// ApplyWebhook mimics the repository's transaction: the event is recorded and its action
+// applied together, and a failed action (other than a state change) rolls the event back.
+func (s *fakePaymentStore) ApplyWebhook(ctx context.Context, w repository.WebhookRecord) (bool, error) {
+	s.webhooks = append(s.webhooks, w)
 	if s.evErr != nil {
 		return false, s.evErr
 	}
-	s.events = append(s.events, recordedEvent{paymentID, provider, eventID, eventType})
-	return !s.duplicateEvent, nil
+	if s.duplicateEvent { // already in payment_events from the first delivery
+		s.events = append(s.events, recordedEvent{w.PaymentID, w.Provider, w.EventID, w.EventType})
+		return false, nil
+	}
+	var err error
+	if w.PaymentID != nil {
+		switch w.Action {
+		case repository.WebhookMarkPaid:
+			err = s.MarkPaid(ctx, *w.PaymentID, w.Method, models.CollectedViaGateway, w.At)
+		case repository.WebhookMarkFailed:
+			err = s.MarkFailed(ctx, *w.PaymentID, w.At)
+		}
+	}
+	if err != nil && !errors.Is(err, repository.ErrPaymentStateChanged) {
+		return false, err // rolled back: the event is not recorded
+	}
+	s.events = append(s.events, recordedEvent{w.PaymentID, w.Provider, w.EventID, w.EventType})
+	return true, err
 }
 
 type fakeJobFinder struct {
@@ -684,7 +735,7 @@ func TestPaymentSvc_Refund(t *testing.T) {
 				tt.setup(store, gw)
 			}
 			svc := newTestPaymentSvc(store, &fakeJobFinder{}, gw)
-			got, err := svc.Refund(context.Background(), payOrg, 1, tt.amount)
+			got, err := svc.Refund(context.Background(), payOrg, 1, tt.amount, "", nil)
 
 			switch {
 			case tt.wantErr != nil:
@@ -715,8 +766,172 @@ func TestPaymentSvc_Refund(t *testing.T) {
 
 func TestPaymentSvc_Refund_NotFound(t *testing.T) {
 	svc := newTestPaymentSvc(newFakePaymentStore(), &fakeJobFinder{}, ManualGateway{})
-	if _, err := svc.Refund(context.Background(), payOrg, 1, 100); !errors.Is(err, ErrPaymentNotFound) {
+	if _, err := svc.Refund(context.Background(), payOrg, 1, 100, "", nil); !errors.Is(err, ErrPaymentNotFound) {
 		t.Fatalf("err = %v, want ErrPaymentNotFound", err)
+	}
+}
+
+func TestPaymentSvc_Refund_Idempotency(t *testing.T) {
+	dbErr := errors.New("db down")
+	gatewayVia := string(models.CollectedViaGateway)
+	userID := uint(42)
+	tests := []struct {
+		name         string
+		payment      models.Payment
+		priorKeys    map[string]int64 // refunds already recorded under a key
+		key          string
+		amount       int64
+		setup        func(s *fakePaymentStore)
+		wantErr      error
+		wantRefunds  int // AddRefund calls
+		wantGateway  int
+		wantFind     bool // FindRefundByKey called
+		wantStatus   models.PaymentStatus
+		wantRefunded int64
+	}{
+		{
+			name:    "new key is looked up, then refunded and recorded with the key",
+			payment: models.Payment{Status: models.PaymentPaid, CollectedVia: &gatewayVia, Provider: "fakepay"},
+			key:     "k1", amount: 3000,
+			wantRefunds: 1, wantGateway: 1, wantFind: true,
+			wantStatus: models.PaymentPaid, wantRefunded: 3000,
+		},
+		{
+			name:      "same key and amount replays without the gateway or a new refund",
+			payment:   models.Payment{Status: models.PaymentPaid, RefundedAgorot: 3000, CollectedVia: &gatewayVia, Provider: "fakepay"},
+			priorKeys: map[string]int64{"k1": 3000},
+			key:       "k1", amount: 3000,
+			wantFind:   true,
+			wantStatus: models.PaymentPaid, wantRefunded: 3000,
+		},
+		{
+			name:      "replay works after the payment became fully refunded",
+			payment:   models.Payment{Status: models.PaymentRefunded, RefundedAgorot: 10000, CollectedVia: &gatewayVia, Provider: "fakepay"},
+			priorKeys: map[string]int64{"k1": 10000},
+			key:       "k1", amount: 10000,
+			wantFind:   true,
+			wantStatus: models.PaymentRefunded, wantRefunded: 10000,
+		},
+		{
+			name:      "same key with a different amount is rejected",
+			payment:   models.Payment{Status: models.PaymentPaid, RefundedAgorot: 3000, CollectedVia: &gatewayVia, Provider: "fakepay"},
+			priorKeys: map[string]int64{"k1": 3000},
+			key:       "k1", amount: 2000,
+			wantErr: ErrIdempotencyKeyReused, wantFind: true,
+		},
+		{
+			name:      "a different key is a new refund",
+			payment:   models.Payment{Status: models.PaymentPaid, RefundedAgorot: 3000, CollectedVia: &gatewayVia, Provider: "fakepay"},
+			priorKeys: map[string]int64{"k1": 3000},
+			key:       "k2", amount: 3000,
+			wantRefunds: 1, wantGateway: 1, wantFind: true,
+			wantStatus: models.PaymentPaid, wantRefunded: 6000,
+		},
+		{
+			name:    "lookup store error is returned before refunding",
+			payment: models.Payment{Status: models.PaymentPaid, CollectedVia: &gatewayVia, Provider: "fakepay"},
+			key:     "k1", amount: 100,
+			setup:   func(s *fakePaymentStore) { s.findRefundErr = dbErr },
+			wantErr: dbErr, wantFind: true,
+		},
+		{
+			name:    "a new key still enforces the payment state",
+			payment: models.Payment{Status: models.PaymentRefunded, RefundedAgorot: 10000},
+			key:     "k1", amount: 100,
+			wantErr: ErrInvalidPaymentState, wantFind: true,
+		},
+		{
+			name:    "without a key nothing is looked up",
+			payment: models.Payment{Status: models.PaymentPaid},
+			key:     "", amount: 100,
+			wantRefunds: 1,
+			wantStatus:  models.PaymentPaid, wantRefunded: 100,
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			p := tt.payment
+			p.ID, p.OrganizationID, p.AmountAgorot, p.PlatformFeeBps = 1, payOrg, 10000, 500
+			store := newFakePaymentStore(&p)
+			store.refundKeys = tt.priorKeys
+			if tt.setup != nil {
+				tt.setup(store)
+			}
+			gw := &fakeGateway{name: "fakepay"}
+			svc := newTestPaymentSvc(store, &fakeJobFinder{}, gw)
+
+			got, err := svc.Refund(context.Background(), payOrg, 1, tt.amount, tt.key, &userID)
+			if !errors.Is(err, tt.wantErr) {
+				t.Fatalf("err = %v, want %v", err, tt.wantErr)
+			}
+			if len(store.refunds) != tt.wantRefunds {
+				t.Errorf("AddRefund calls = %d, want %d", len(store.refunds), tt.wantRefunds)
+			}
+			if len(gw.refundedOf) != tt.wantGateway {
+				t.Errorf("gateway refunds = %v, want %d", gw.refundedOf, tt.wantGateway)
+			}
+			if (len(store.findRefundCalls) > 0) != tt.wantFind {
+				t.Errorf("FindRefundByKey calls = %+v, want called=%v", store.findRefundCalls, tt.wantFind)
+			}
+			for _, c := range store.findRefundCalls {
+				if c.paymentID != 1 || *c.key != tt.key {
+					t.Errorf("FindRefundByKey(%d, %q), want (1, %q)", c.paymentID, *c.key, tt.key)
+				}
+			}
+			for _, a := range store.refundArgs {
+				if tt.key == "" && a.key != nil {
+					t.Errorf("no key should be stored as nil, got %q", *a.key)
+				}
+				if tt.key != "" && (a.key == nil || *a.key != tt.key) {
+					t.Errorf("stored key = %v, want %q", a.key, tt.key)
+				}
+				if a.createdBy == nil || *a.createdBy != userID {
+					t.Errorf("created_by = %v, want %d", a.createdBy, userID)
+				}
+			}
+			if tt.wantErr != nil {
+				if got != nil {
+					t.Errorf("payment = %+v, want nil on error", got)
+				}
+				return
+			}
+			if got.Status != tt.wantStatus || got.RefundedAgorot != tt.wantRefunded {
+				t.Errorf("status/refunded = %s/%d, want %s/%d", got.Status, got.RefundedAgorot, tt.wantStatus, tt.wantRefunded)
+			}
+		})
+	}
+}
+
+func TestPaymentSvc_Refund_RetryIsAppliedOnce(t *testing.T) {
+	direct := string(models.CollectedViaDirect)
+	store := newFakePaymentStore(&models.Payment{
+		ID: 1, OrganizationID: payOrg, AmountAgorot: 10000, PlatformFeeBps: 500, Status: models.PaymentPaid, CollectedVia: &direct,
+	})
+	svc := newTestPaymentSvc(store, &fakeJobFinder{}, ManualGateway{})
+	for i := 0; i < 3; i++ {
+		got, err := svc.Refund(context.Background(), payOrg, 1, 2500, "double-click", nil)
+		if err != nil {
+			t.Fatalf("attempt %d: %v", i+1, err)
+		}
+		if got.RefundedAgorot != 2500 {
+			t.Fatalf("attempt %d: refunded = %d, want 2500", i+1, got.RefundedAgorot)
+		}
+	}
+	if len(store.refunds) != 1 {
+		t.Errorf("refunds recorded = %v, want exactly one", store.refunds)
+	}
+}
+
+func TestPaymentSvc_Refund_KeyOnOtherOrganizationsPayment(t *testing.T) {
+	// The payment lookup is scoped first, so a key can't be probed across organizations.
+	store := newFakePaymentStore(&models.Payment{ID: 1, OrganizationID: 99, AmountAgorot: 10000, Status: models.PaymentPaid})
+	store.refundKeys = map[string]int64{"k1": 100}
+	svc := newTestPaymentSvc(store, &fakeJobFinder{}, ManualGateway{})
+	if _, err := svc.Refund(context.Background(), payOrg, 1, 100, "k1", nil); !errors.Is(err, ErrPaymentNotFound) {
+		t.Fatalf("err = %v, want ErrPaymentNotFound", err)
+	}
+	if len(store.findRefundCalls) != 0 {
+		t.Error("refund keys must not be looked up for another organization's payment")
 	}
 }
 
@@ -893,10 +1108,12 @@ func TestPaymentSvc_HandleWebhook(t *testing.T) {
 			wantErr: dbErr, wantStatus: models.PaymentPending,
 		},
 		{
-			name: "mark paid store error is returned so the gateway retries", provider: "fakepay", status: models.PaymentPending,
+			// The event must not stay recorded, or the gateway's redelivery would be ignored as a
+			// duplicate and the payment would stay pending although the customer paid.
+			name: "mark paid store error is returned and the event rolled back, so the retry applies", provider: "fakepay", status: models.PaymentPending,
 			event:   &GatewayEvent{EventID: "e1", ExternalPaymentID: "ext-1", Type: GatewayEventPaid},
 			setup:   func(s *fakePaymentStore, _ *fakeGateway) { s.markPaidErr = dbErr },
-			wantErr: dbErr, wantStatus: models.PaymentPending, wantEvents: 1,
+			wantErr: dbErr, wantStatus: models.PaymentPending, wantEvents: 0,
 		},
 	}
 	for _, tt := range tests {
@@ -926,6 +1143,57 @@ func TestPaymentSvc_HandleWebhook(t *testing.T) {
 			}
 			if tt.check != nil {
 				tt.check(t, store)
+			}
+		})
+	}
+}
+
+func TestPaymentSvc_HandleWebhook_BuildsOneRecord(t *testing.T) {
+	tests := []struct {
+		name       string
+		event      GatewayEvent
+		wantAction repository.WebhookAction
+		wantMethod *string
+		wantKnown  bool
+	}{
+		{name: "paid with method", event: GatewayEvent{EventID: "e1", ExternalPaymentID: "ext-1", Type: GatewayEventPaid, Method: models.MethodBit, Payload: []byte(`{"a":1}`)},
+			wantAction: repository.WebhookMarkPaid, wantMethod: payStr("bit"), wantKnown: true},
+		{name: "failed", event: GatewayEvent{EventID: "e2", ExternalPaymentID: "ext-1", Type: GatewayEventFailed},
+			wantAction: repository.WebhookMarkFailed, wantKnown: true},
+		{name: "refunded is record-only", event: GatewayEvent{EventID: "e3", ExternalPaymentID: "ext-1", Type: GatewayEventRefunded},
+			wantAction: repository.WebhookRecordOnly, wantKnown: true},
+		{name: "unknown payment has nil payment id", event: GatewayEvent{EventID: "e4", ExternalPaymentID: "nope", Type: GatewayEventPaid},
+			wantAction: repository.WebhookMarkPaid},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			store := newFakePaymentStore(&models.Payment{
+				ID: 1, OrganizationID: payOrg, AmountAgorot: 1000, Status: models.PaymentPending,
+				Provider: "fakepay", ExternalID: payStr("ext-1"),
+			})
+			ev := tt.event
+			svc := newTestPaymentSvc(store, &fakeJobFinder{}, &fakeGateway{name: "fakepay", event: &ev})
+			if err := svc.HandleWebhook(context.Background(), "fakepay", http.Header{}, nil); err != nil {
+				t.Fatal(err)
+			}
+			if len(store.webhooks) != 1 {
+				t.Fatalf("ApplyWebhook calls = %d, want 1", len(store.webhooks))
+			}
+			w := store.webhooks[0]
+			if w.Action != tt.wantAction || w.Provider != "fakepay" || w.EventID != ev.EventID || w.EventType != string(ev.Type) {
+				t.Errorf("record = %+v", w)
+			}
+			if string(w.Payload) != string(ev.Payload) {
+				t.Errorf("payload = %q, want %q", w.Payload, ev.Payload)
+			}
+			if !w.At.Equal(time.Date(2026, 12, 1, 10, 0, 0, 0, time.UTC)) {
+				t.Errorf("at = %v, want the service clock", w.At)
+			}
+			if (w.Method == nil) != (tt.wantMethod == nil) || (w.Method != nil && *w.Method != *tt.wantMethod) {
+				t.Errorf("method = %v, want %v", w.Method, tt.wantMethod)
+			}
+			if tt.wantKnown != (w.PaymentID != nil) || (w.PaymentID != nil && *w.PaymentID != 1) {
+				t.Errorf("payment id = %v, want known=%v", w.PaymentID, tt.wantKnown)
 			}
 		})
 	}

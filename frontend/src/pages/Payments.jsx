@@ -1,9 +1,11 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import Layout from '../components/Layout';
 import { paymentsAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
 import { PaymentStatusBadge, MarkPaidControl, paymentErrorMessage } from '../components/PaymentControls';
-import { formatAgorot, shekelsToAgorot } from '../utils/money';
+import { formatAgorot, shekelsToAgorot, newIdempotencyKey } from '../utils/money';
+import FeeStatementsPanel from '../components/FeeStatementsPanel';
+import UnpaidJobsPanel from '../components/UnpaidJobsPanel';
 import { format } from 'date-fns';
 
 const BRAND = '#1e3a5f';
@@ -32,6 +34,10 @@ const Payments = () => {
     const [summary, setSummary] = useState(null);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState('');
+    const [refunding, setRefunding] = useState(null); // payment id with a refund in flight
+    // One key per intended refund (payment + amount), kept until it succeeds: retrying after a
+    // failure or timeout resends the same key, so the server applies it at most once.
+    const refundKeys = useRef({});
 
     const money = (agorot) => formatAgorot(agorot, language);
 
@@ -66,6 +72,7 @@ const Payments = () => {
     };
 
     const refund = async (p) => {
+        if (refunding) return;
         const left = p.amount_agorot - p.refunded_agorot;
         const input = window.prompt(t('payments.refundPrompt', { max: money(left) }), (left / 100).toString());
         if (input === null) return;
@@ -74,11 +81,17 @@ const Payments = () => {
             alert(t('payments.errors.invalidAmount'));
             return;
         }
+        const intent = `${p.id}:${amount}`;
+        if (!refundKeys.current[intent]) refundKeys.current[intent] = newIdempotencyKey();
+        setRefunding(p.id);
         try {
-            await paymentsAPI.refund(p.id, amount);
+            await paymentsAPI.refund(p.id, amount, refundKeys.current[intent]);
+            delete refundKeys.current[intent];
             await load();
         } catch (err) {
             alert(paymentErrorMessage(err, t));
+        } finally {
+            setRefunding(null);
         }
     };
 
@@ -135,6 +148,8 @@ const Payments = () => {
                             hint={t('payments.summary.pendingCount', { count: summary.pending_count })} />
                     </div>
                 )}
+
+                <UnpaidJobsPanel fetchJobs={paymentsAPI.getUnpaidJobs} hideWhenEmpty />
 
                 {loading ? (
                     <p className="text-sm text-gray-500">{t('payments.loading')}</p>
@@ -197,8 +212,8 @@ const Payments = () => {
                                                 </span>
                                             )}
                                             {p.status === 'paid' && (
-                                                <button onClick={() => refund(p)}
-                                                    className="text-xs font-medium text-gray-600 hover:text-gray-900">
+                                                <button onClick={() => refund(p)} disabled={refunding !== null}
+                                                    className="text-xs font-medium text-gray-600 hover:text-gray-900 disabled:opacity-40">
                                                     {t('payments.refund')}
                                                 </button>
                                             )}
@@ -209,6 +224,10 @@ const Payments = () => {
                         </table>
                     </div>
                 )}
+
+                <div className="mt-8">
+                    <FeeStatementsPanel />
+                </div>
             </div>
         </Layout>
     );

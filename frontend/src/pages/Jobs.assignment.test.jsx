@@ -402,3 +402,84 @@ describe('Jobs page — start and complete', () => {
         console.error.mockRestore();
     });
 });
+
+// ─── Jobs page: deleting a job ──────────────────────────────────────────────
+
+describe('Jobs page — deleting a job', () => {
+    const deleteFirstJob = async () => {
+        const item = (await screen.findByText('Unassigned job')).closest('li');
+        userEvent.click(within(item).getByRole('button', { name: /^(Delete|מחיקה)$/ }));
+    };
+
+    beforeEach(() => {
+        window.confirm = jest.fn(() => true);
+        window.alert = jest.fn();
+    });
+
+    it('deletes after confirming and reloads the list', async () => {
+        mockLoad([makeJob({ id: 1, title: 'Unassigned job' })]);
+        jobsAPI.delete.mockResolvedValue({});
+        renderWithLanguage(<Jobs />);
+
+        await deleteFirstJob();
+
+        await waitFor(() => expect(jobsAPI.delete).toHaveBeenCalledWith(1));
+        await waitFor(() => expect(jobsAPI.getAll).toHaveBeenCalledTimes(2));
+        expect(window.alert).not.toHaveBeenCalled();
+    });
+
+    it('does nothing when the confirm is dismissed', async () => {
+        window.confirm.mockReturnValue(false);
+        mockLoad([makeJob({ id: 1, title: 'Unassigned job' })]);
+        renderWithLanguage(<Jobs />);
+
+        await deleteFirstJob();
+
+        expect(jobsAPI.delete).not.toHaveBeenCalled();
+    });
+
+    it('explains that a job with payments cannot be deleted (409)', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        mockLoad([makeJob({ id: 1, title: 'Unassigned job' })]);
+        jobsAPI.delete.mockRejectedValue({ response: { status: 409, data: { error: 'Job has payments' } } });
+        renderWithLanguage(<Jobs />);
+
+        await deleteFirstJob();
+
+        await waitFor(() =>
+            expect(window.alert).toHaveBeenCalledWith("This job has payments, so it can't be deleted. Cancel it instead.")
+        );
+        console.error.mockRestore();
+    });
+
+    it('shows the Hebrew has-payments message by default', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        localStorage.removeItem('language');
+        mockLoad([makeJob({ id: 1, title: 'Unassigned job' })]);
+        jobsAPI.delete.mockRejectedValue({ response: { status: 409 } });
+        renderWithLanguage(<Jobs />);
+
+        await deleteFirstJob();
+
+        await waitFor(() =>
+            expect(window.alert).toHaveBeenCalledWith('לעבודה הזו יש תשלומים ולכן אי אפשר למחוק אותה. אפשר לבטל אותה במקום.')
+        );
+        console.error.mockRestore();
+    });
+
+    it.each([
+        ['a 404', { response: { status: 404 } }],
+        ['a 500', { response: { status: 500 } }],
+        ['a network error', new Error('Network Error')],
+    ])('shows the generic failure for %s', async (_name, err) => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        mockLoad([makeJob({ id: 1, title: 'Unassigned job' })]);
+        jobsAPI.delete.mockRejectedValue(err);
+        renderWithLanguage(<Jobs />);
+
+        await deleteFirstJob();
+
+        await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Failed to delete job'));
+        console.error.mockRestore();
+    });
+});

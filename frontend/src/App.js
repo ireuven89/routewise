@@ -11,6 +11,7 @@ import FindService from "./pages/FindService";
 import ServiceRequestTracking from "./pages/ServiceRequestTracking";
 import Leads from "./pages/Leads";
 import Payments from "./pages/Payments";
+import PlatformAdmin from "./pages/PlatformAdmin";
 import OrganizationSettings from "./pages/OrganizationSettings";
 import './rtl.css';
 import {LanguageProvider} from "./context/LanguageContext";
@@ -84,6 +85,16 @@ function App() {
                         element={
                             <PrivateRoute>
                                 <Payments />
+                            </PrivateRoute>
+                        }
+                    />
+
+                    {/* RouteWise staff only; the API returns 403 for everyone else */}
+                    <Route
+                        path="/admin"
+                        element={
+                            <PrivateRoute>
+                                <PlatformAdmin />
                             </PrivateRoute>
                         }
                     />

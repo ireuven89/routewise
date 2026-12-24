@@ -113,6 +113,22 @@ func SetupRoutes(router *gin.Engine, h handlers.Handlers) {
 			orgOnly.POST("/payments/:id/mark-paid", h.Payment.MarkPaid)
 			orgOnly.POST("/payments/:id/cancel", h.Payment.Cancel)
 			orgOnly.POST("/payments/:id/refund", h.Payment.Refund)
+
+			// RouteWise's fee on payments the organization collected itself, and audit flags
+			orgOnly.GET("/payments/fees", h.Billing.OrganizationFees)
+			orgOnly.GET("/payments/fees/statements/:id", h.Billing.OrganizationStatement)
+			orgOnly.GET("/payments/unpaid-jobs", h.Billing.OrganizationUnpaidJobs)
+		}
+
+		// RouteWise staff (emails listed in PLATFORM_ADMIN_EMAILS)
+		admin := v1.Group("/admin")
+		admin.Use(middleware.AuthMiddleware(), middleware.RequirePlatformAdmin(h.Billing.Admins))
+		{
+			admin.GET("/fee-statements", h.Billing.AdminListStatements)
+			admin.POST("/fee-statements/issue", h.Billing.AdminIssueStatements)
+			admin.GET("/fee-statements/:id", h.Billing.AdminGetStatement)
+			admin.POST("/fee-statements/:id/mark-paid", h.Billing.AdminMarkStatementPaid)
+			admin.GET("/unpaid-jobs", h.Billing.AdminUnpaidJobs)
 		}
 	}
 }

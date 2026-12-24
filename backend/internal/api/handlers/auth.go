@@ -5,6 +5,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/gin-gonic/gin"
+	"github.com/ireuven89/routewise/internal/api/middleware"
 	"github.com/ireuven89/routewise/internal/models"
 	"github.com/ireuven89/routewise/internal/service"
 	"github.com/ireuven89/routewise/pkg/utils"
@@ -12,6 +13,9 @@ import (
 
 type AuthHandler struct {
 	authService service.AuthService
+	// PlatformAdmins, when set, adds is_platform_admin to GET /me so the web app can show the
+	// admin page.
+	PlatformAdmins middleware.PlatformAdmins
 }
 
 func NewAuthHandler(authService service.AuthService) *AuthHandler {
@@ -112,6 +116,7 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 	if err != nil {
 		if err.Error() == "User not found" {
 			c.JSON(http.StatusNotFound, gin.H{"error": err.Error()})
+			return
 		}
 		sentry.CaptureException(err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
@@ -119,8 +124,9 @@ func (h *AuthHandler) GetProfile(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{
-		"user":         user,
-		"organization": org,
+		"user":              user,
+		"organization":      org,
+		"is_platform_admin": c.GetString("user_type") != middleware.UserTypeWorker && h.PlatformAdmins.Has(c.GetString("user_email")),
 	})
 }
 

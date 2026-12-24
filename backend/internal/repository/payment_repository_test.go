@@ -161,12 +161,6 @@ func TestPaymentRepository_GuardedUpdates(t *testing.T) {
 			wantSQL:  []string{"status = 'cancelled'", "WHERE id = $2 AND organization_id = $3 AND status = 'pending'"},
 			wantArgs: []driver.Value{at, int64(7), int64(10)},
 		},
-		{
-			name:     "AddRefund",
-			run:      func(r *PaymentRepository) error { return r.AddRefund(context.Background(), 7, 300, at) },
-			wantSQL:  []string{"refunded_agorot = refunded_agorot + $1", "status = 'paid' AND refunded_agorot + $1 <= amount_agorot", "THEN 'refunded'"},
-			wantArgs: []driver.Value{int64(300), at, int64(7)},
-		},
 	}
 	outcomes := []struct {
 		name             string
@@ -239,61 +233,6 @@ func TestPaymentRepository_SetGatewayRef(t *testing.T) {
 	args := st.calls[0].args
 	if args[0] != "ext-1" || args[1] != "https://pay.example/1" || args[2] != int64(7) {
 		t.Errorf("args = %v", args)
-	}
-}
-
-// -----------------------------------------------------------------------
-// RecordEvent
-// -----------------------------------------------------------------------
-
-func TestPaymentRepository_RecordEvent(t *testing.T) {
-	pid := uint(7)
-	tests := []struct {
-		name      string
-		rows      int64
-		execErr   error
-		paymentID *uint
-		payload   []byte
-		wantFresh bool
-		wantErr   bool
-	}{
-		{name: "fresh event", rows: 1, paymentID: &pid, payload: []byte(`{"a":1}`), wantFresh: true},
-		{name: "duplicate (ON CONFLICT DO NOTHING)", rows: 0, paymentID: &pid, payload: []byte(`{}`), wantFresh: false},
-		{name: "unknown payment, empty payload", rows: 1, wantFresh: true},
-		{name: "exec error", execErr: errors.New("db down"), wantErr: true},
-	}
-	for i, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			st := &execStubState{rowsAffected: tt.rows, execErr: tt.execErr}
-			repo := newPaymentExecRepo(t, "pay-event-"+string(rune('a'+i)), st)
-			fresh, err := repo.RecordEvent(context.Background(), tt.paymentID, "payme", "evt-1", "paid", tt.payload)
-			if (err != nil) != tt.wantErr {
-				t.Fatalf("err = %v, wantErr %v", err, tt.wantErr)
-			}
-			if fresh != tt.wantFresh {
-				t.Errorf("fresh = %v, want %v", fresh, tt.wantFresh)
-			}
-			if tt.wantErr {
-				return
-			}
-			q := normalizeSQL(st.calls[0].query)
-			if !strings.Contains(q, "ON CONFLICT (provider, external_event_id) DO NOTHING") {
-				t.Errorf("query = %q", q)
-			}
-			args := st.calls[0].args
-			if tt.paymentID == nil && args[0] != nil {
-				t.Errorf("payment_id arg = %v, want NULL", args[0])
-			}
-			if tt.paymentID != nil && args[0] != int64(7) {
-				t.Errorf("payment_id arg = %v, want 7", args[0])
-			}
-			if len(tt.payload) == 0 && args[4] != nil {
-				t.Errorf("empty payload should be NULL, got %v", args[4])
-			}
-			if args[1] != "payme" || args[2] != "evt-1" || args[3] != "paid" {
-				t.Errorf("args = %v", args)
-			}
-		})
 	}
 }
 

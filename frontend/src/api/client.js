@@ -123,7 +123,23 @@ export const paymentsAPI = {
         apiClient.post(`/api/v1/jobs/${jobId}/payments`, amountAgorot ? { amount_agorot: amountAgorot } : {}),
     markPaid: (id, method) => apiClient.post(`/api/v1/payments/${id}/mark-paid`, { method }),
     cancel: (id) => apiClient.post(`/api/v1/payments/${id}/cancel`),
-    refund: (id, amountAgorot) => apiClient.post(`/api/v1/payments/${id}/refund`, { amount_agorot: amountAgorot }),
+    // idempotencyKey: the same key for a retry of the same refund, so it is applied once.
+    refund: (id, amountAgorot, idempotencyKey) =>
+        apiClient.post(`/api/v1/payments/${id}/refund`, { amount_agorot: amountAgorot, idempotency_key: idempotencyKey }),
+    // RouteWise's fee on payments the organization collected itself
+    getFees: () => apiClient.get('/api/v1/payments/fees'),
+    getFeeStatement: (id) => apiClient.get(`/api/v1/payments/fees/statements/${id}`),
+    getUnpaidJobs: () => apiClient.get('/api/v1/payments/unpaid-jobs'),
+};
+
+// Platform admin (RouteWise staff only)
+export const adminAPI = {
+    listStatements: (params) => apiClient.get('/api/v1/admin/fee-statements', { params }),
+    issueStatements: (month) => apiClient.post('/api/v1/admin/fee-statements/issue', { month }),
+    getStatement: (id) => apiClient.get(`/api/v1/admin/fee-statements/${id}`),
+    markStatementPaid: (id, reference) =>
+        apiClient.post(`/api/v1/admin/fee-statements/${id}/mark-paid`, { reference: reference || '' }),
+    getUnpaidJobs: () => apiClient.get('/api/v1/admin/unpaid-jobs'),
 };
 
 // Dashboard API
