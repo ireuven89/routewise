@@ -34,6 +34,7 @@ func SetupRoutes(router *gin.Engine, h handlers.Handlers) {
 
 			// payment provider callbacks (verified by the provider's gateway implementation)
 			public.POST("/payments/webhooks/:provider", h.Payment.Webhook)
+			public.POST("/billing/webhooks/:provider", h.Billing.CheckoutWebhook)
 		}
 
 		// Protected routes (org users and technicians)
@@ -117,6 +118,7 @@ func SetupRoutes(router *gin.Engine, h handlers.Handlers) {
 			// RouteWise's fee on payments the organization collected itself, and audit flags
 			orgOnly.GET("/payments/fees", h.Billing.OrganizationFees)
 			orgOnly.GET("/payments/fees/statements/:id", h.Billing.OrganizationStatement)
+			orgOnly.POST("/payments/fees/statements/:id/checkout", h.Billing.StartCheckout)
 			orgOnly.GET("/payments/unpaid-jobs", h.Billing.OrganizationUnpaidJobs)
 		}
 

@@ -4,6 +4,7 @@ import (
 	"log"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -76,7 +77,7 @@ func main() {
 	frontendBaseURL := os.Getenv("FRONTEND_BASE_URL")
 	// Payments: ManualGateway until a payment provider (PayMe) is integrated.
 	paymentService := service.NewPaymentService(paymentRepo, jobRepo, service.ManualGateway{})
-	billingService := service.NewBillingService(feeStatementRepo, billingConfigFromEnv())
+	billingService := service.NewBillingService(feeStatementRepo, billingConfigFromEnv(frontendBaseURL))
 	serviceRequestService := service.NewServiceRequestService(serviceRequestRepo, serviceRequestNotificationRepo, notificationService, frontendBaseURL)
 
 	// Initialize handlers
@@ -134,10 +135,15 @@ func main() {
 //	UNPAID_JOB_FLAG_DAYS              flag completed jobs with no payment after this many days (default 7)
 //	UNPAID_JOB_FLAG_SINCE             YYYY-MM-DD; jobs completed before it are never flagged
 //	PLATFORM_FEE_PAYMENT_INSTRUCTIONS how organizations pay RouteWise (shown with their statements)
-func billingConfigFromEnv() service.BillingConfig {
+//
+// "Pay now" (paying a statement online) stays off until a payment provider is set as Checkout.
+func billingConfigFromEnv(frontendBaseURL string) service.BillingConfig {
 	cfg := service.BillingConfig{
 		UnpaidAfterDays:     service.DefaultUnpaidAfterDays,
 		PaymentInstructions: os.Getenv("PLATFORM_FEE_PAYMENT_INSTRUCTIONS"),
+		// TODO(payme): set Checkout to a PayMe FeeCheckoutGateway (RouteWise's own merchant
+		// account, card + Bit) once it is open; its webhook goes to /public/billing/webhooks/payme.
+		CheckoutReturnURL: strings.TrimRight(frontendBaseURL, "/") + "/payments?fee_checkout=returned",
 	}
 	if v := os.Getenv("UNPAID_JOB_FLAG_DAYS"); v != "" {
 		if days, err := strconv.Atoi(v); err == nil && days > 0 {
