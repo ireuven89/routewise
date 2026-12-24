@@ -1,12 +1,29 @@
+import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FaGlobe } from 'react-icons/fa';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { authAPI } from '../api/client';
+
+// RouteWise staff see an Admin link; /me says whether this user is one.
+const usePlatformAdmin = () => {
+    const [isAdmin, setIsAdmin] = useState(false);
+    useEffect(() => {
+        let live = true;
+        if (!localStorage.getItem('token') || typeof authAPI?.getCurrentUser !== 'function') return undefined;
+        Promise.resolve(authAPI.getCurrentUser())
+            .then((res) => live && setIsAdmin(!!res?.data?.is_platform_admin))
+            .catch(() => {});
+        return () => { live = false; };
+    }, []);
+    return isAdmin;
+};
 
 const Navbar = () => {
     const { user, organization, logout } = useAuth();
     const { t, language, toggleLanguage } = useLanguage();
     const navigate = useNavigate();
+    const isPlatformAdmin = usePlatformAdmin();
 
     const industry = organization?.industry || 'hvac';
 
@@ -68,6 +85,14 @@ const Navbar = () => {
                             >
                                 {t('nav.settings')}
                             </Link>
+                            {isPlatformAdmin && (
+                                <Link
+                                    to="/admin"
+                                    className="border-transparent text-gray-900 hover:border-gray-300 hover:text-gray-700 inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium"
+                                >
+                                    {t('nav.admin')}
+                                </Link>
+                            )}
                         </div>
                     </div>
                     <div className="flex items-center gap-4">

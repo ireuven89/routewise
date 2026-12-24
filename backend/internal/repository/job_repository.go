@@ -15,6 +15,10 @@ import (
 // handlers can map it to 404 with errors.Is).
 var ErrJobNotFound = errors.New("job not found")
 
+// ErrJobHasPayments: the job has payment records, which are kept for the books, so the job
+// can't be deleted (cancel it instead).
+var ErrJobHasPayments = errors.New("job has payments")
+
 /*type JobRepository interface {
 	CreateServiceCall(ctx context.Context, organizationID uint, request *models.CreateServiceCallRequest) (*models.CreateServiceCallResponse, error)
 	Create(ctx context.Context, job *models.Job) error
@@ -533,6 +537,9 @@ func (r *JobRepository) Delete(id uint, organizationID uint) error {
 	query := `DELETE FROM jobs WHERE id = $1 AND organization_id = $2`
 
 	result, err := r.db.Exec(query, id, organizationID)
+	if isForeignKeyViolation(err, "payments_job_id_fkey") {
+		return ErrJobHasPayments
+	}
 	if err != nil {
 		return err
 	}

@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"time"
 
-	_ "time/tzdata" // the Israel zone below, even on hosts without tzdata
-
 	"github.com/getsentry/sentry-go"
 	"github.com/gin-gonic/gin"
 	"github.com/ireuven89/routewise/internal/models"
@@ -35,7 +33,12 @@ type MarkPaidRequest struct {
 
 type RefundRequest struct {
 	AmountAgorot int64 `json:"amount_agorot" binding:"required"`
+	// Optional; the Idempotency-Key header works too. Same key, same refund: applied once.
+	IdempotencyKey string `json:"idempotency_key"`
 }
+
+// maxIdempotencyKey matches payment_refunds.idempotency_key.
+const maxIdempotencyKey = 100
 
 // maxWebhookBody caps webhook bodies; provider callbacks are small.
 const maxWebhookBody = 1 << 20
@@ -131,15 +134,25 @@ func (h *PaymentHandler) Cancel(c *gin.Context) {
 	})
 }
 
-// Refund handles POST /payments/:id/refund {amount_agorot}.
+// Refund handles POST /payments/:id/refund {amount_agorot, idempotency_key?}. The key may
+// also come as an Idempotency-Key header.
 func (h *PaymentHandler) Refund(c *gin.Context) {
 	var req RefundRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"error": "amount_agorot is required"})
 		return
 	}
+	key := req.IdempotencyKey
+	if key == "" {
+		key = c.GetHeader("Idempotency-Key")
+	}
+	if len(key) > maxIdempotencyKey {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "idempotency key is too long"})
+		return
+	}
+	createdBy := c.GetUint("organization_user_id")
 	h.act(c, func(orgID, id uint) (*models.Payment, error) {
-		return h.service.Refund(c.Request.Context(), orgID, id, req.AmountAgorot)
+		return h.service.Refund(c.Request.Context(), orgID, id, req.AmountAgorot, key, &createdBy)
 	})
 }
 
@@ -190,6 +203,8 @@ func (h *PaymentHandler) fail(c *gin.Context, err error) {
 		c.JSON(http.StatusConflict, gin.H{"error": "Job already has an open payment"})
 	case errors.Is(err, service.ErrInvalidPaymentState):
 		c.JSON(http.StatusConflict, gin.H{"error": "Payment status does not allow this"})
+	case errors.Is(err, service.ErrIdempotencyKeyReused):
+		c.JSON(http.StatusConflict, gin.H{"error": "Idempotency key already used for a different refund"})
 	case errors.Is(err, service.ErrJobNotBillable):
 		c.JSON(http.StatusConflict, gin.H{"error": "A cancelled job cannot be charged"})
 	default:
@@ -208,13 +223,7 @@ func uintParam(c *gin.Context, name, msg string) (uint, bool) {
 }
 
 // businessZone is where organizations' days start and end, for date filters.
-var businessZone = func() *time.Location {
-	loc, err := time.LoadLocation("Asia/Jerusalem")
-	if err != nil {
-		return time.UTC
-	}
-	return loc
-}()
+var businessZone = models.BusinessZone
 
 // dateRange parses ?from=YYYY-MM-DD&to=YYYY-MM-DD as Israel dates; "to" is inclusive, so it
 // becomes the next day's midnight for the repository's exclusive upper bound.

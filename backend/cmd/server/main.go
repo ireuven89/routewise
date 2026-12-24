@@ -3,6 +3,7 @@ package main
 import (
 	"log"
 	"os"
+	"strconv"
 	"time"
 
 	"github.com/getsentry/sentry-go"
@@ -12,6 +13,7 @@ import (
 	"github.com/ireuven89/routewise/internal/api/handlers"
 	"github.com/ireuven89/routewise/internal/api/middleware"
 	"github.com/ireuven89/routewise/internal/config"
+	"github.com/ireuven89/routewise/internal/models"
 	"github.com/ireuven89/routewise/internal/repository"
 	"github.com/ireuven89/routewise/internal/service"
 	"github.com/ireuven89/routewise/services"
@@ -56,6 +58,7 @@ func main() {
 	serviceRequestRepo := repository.NewServiceRequestRepository(db, customerRepo, jobRepo)
 	serviceRequestNotificationRepo := repository.NewServiceRequestNotificationRepository(db)
 	paymentRepo := repository.NewPaymentRepository(db)
+	feeStatementRepo := repository.NewFeeStatementRepository(db)
 
 	//initialize services
 	s3Service, err := services.NewS3Service()
@@ -73,6 +76,7 @@ func main() {
 	frontendBaseURL := os.Getenv("FRONTEND_BASE_URL")
 	// Payments: ManualGateway until a payment provider (PayMe) is integrated.
 	paymentService := service.NewPaymentService(paymentRepo, jobRepo, service.ManualGateway{})
+	billingService := service.NewBillingService(feeStatementRepo, billingConfigFromEnv())
 	serviceRequestService := service.NewServiceRequestService(serviceRequestRepo, serviceRequestNotificationRepo, notificationService, frontendBaseURL)
 
 	// Initialize handlers
@@ -90,6 +94,9 @@ func main() {
 	dashboardHandler := handlers.NewDashboardHandler(jobService)
 	serviceRequestHandler := handlers.NewServiceRequestHandler(serviceRequestService, frontendBaseURL)
 	paymentHandler := handlers.NewPaymentHandler(paymentService)
+	platformAdmins := middleware.ParsePlatformAdmins(os.Getenv("PLATFORM_ADMIN_EMAILS"))
+	billingHandler := handlers.NewBillingHandler(billingService, platformAdmins)
+	authHandler.PlatformAdmins = platformAdmins
 
 	h := handlers.NewHandlers(
 		authHandler,
@@ -103,6 +110,7 @@ func main() {
 		dashboardHandler,
 		serviceRequestHandler,
 		paymentHandler,
+		billingHandler,
 	)
 
 	// Setup routes
@@ -119,4 +127,31 @@ func main() {
 		log.Printf("Failed to start server: %v", err)
 		log.Fatal(err)
 	}
+}
+
+// billingConfigFromEnv reads the platform fee billing settings:
+//
+//	UNPAID_JOB_FLAG_DAYS              flag completed jobs with no payment after this many days (default 7)
+//	UNPAID_JOB_FLAG_SINCE             YYYY-MM-DD; jobs completed before it are never flagged
+//	PLATFORM_FEE_PAYMENT_INSTRUCTIONS how organizations pay RouteWise (shown with their statements)
+func billingConfigFromEnv() service.BillingConfig {
+	cfg := service.BillingConfig{
+		UnpaidAfterDays:     service.DefaultUnpaidAfterDays,
+		PaymentInstructions: os.Getenv("PLATFORM_FEE_PAYMENT_INSTRUCTIONS"),
+	}
+	if v := os.Getenv("UNPAID_JOB_FLAG_DAYS"); v != "" {
+		if days, err := strconv.Atoi(v); err == nil && days > 0 {
+			cfg.UnpaidAfterDays = days
+		} else {
+			log.Printf("ignoring UNPAID_JOB_FLAG_DAYS=%q: want a positive number of days", v)
+		}
+	}
+	if v := os.Getenv("UNPAID_JOB_FLAG_SINCE"); v != "" {
+		if since, err := time.ParseInLocation("2006-01-02", v, models.BusinessZone); err == nil {
+			cfg.UnpaidSince = &since
+		} else {
+			log.Printf("ignoring UNPAID_JOB_FLAG_SINCE=%q: want YYYY-MM-DD", v)
+		}
+	}
+	return cfg
 }

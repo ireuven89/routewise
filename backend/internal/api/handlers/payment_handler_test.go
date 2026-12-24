@@ -25,7 +25,7 @@ type mockPaymentService struct {
 	SummaryFunc        func(orgID uint, from, to *time.Time) (*models.PaymentSummary, error)
 	MarkPaidFunc       func(orgID, id uint, method string) (*models.Payment, error)
 	CancelFunc         func(orgID, id uint) (*models.Payment, error)
-	RefundFunc         func(orgID, id uint, amount int64) (*models.Payment, error)
+	RefundFunc         func(orgID, id uint, amount int64, key string, createdBy *uint) (*models.Payment, error)
 	HandleWebhookFunc  func(provider string, header http.Header, body []byte) error
 }
 
@@ -47,8 +47,8 @@ func (m *mockPaymentService) MarkPaid(_ context.Context, orgID, id uint, method 
 func (m *mockPaymentService) Cancel(_ context.Context, orgID, id uint) (*models.Payment, error) {
 	return m.CancelFunc(orgID, id)
 }
-func (m *mockPaymentService) Refund(_ context.Context, orgID, id uint, amount int64) (*models.Payment, error) {
-	return m.RefundFunc(orgID, id, amount)
+func (m *mockPaymentService) Refund(_ context.Context, orgID, id uint, amount int64, key string, createdBy *uint) (*models.Payment, error) {
+	return m.RefundFunc(orgID, id, amount, key, createdBy)
 }
 func (m *mockPaymentService) HandleWebhook(_ context.Context, provider string, header http.Header, body []byte) error {
 	return m.HandleWebhookFunc(provider, header, body)
@@ -170,7 +170,7 @@ func TestPaymentHandler_Actions_ErrorMapping(t *testing.T) {
 			GetFunc:      func(uint, uint) (*models.Payment, error) { return fail() },
 			MarkPaidFunc: func(uint, uint, string) (*models.Payment, error) { return fail() },
 			CancelFunc:   func(uint, uint) (*models.Payment, error) { return fail() },
-			RefundFunc:   func(uint, uint, int64) (*models.Payment, error) { return fail() },
+			RefundFunc:   func(uint, uint, int64, string, *uint) (*models.Payment, error) { return fail() },
 		}
 		r := newPaymentRouter(svc)
 		for _, req := range []struct {
@@ -210,7 +210,7 @@ func TestPaymentHandler_Actions_Success(t *testing.T) {
 			return samplePayment(), nil
 		},
 		CancelFunc: func(_, id uint) (*models.Payment, error) { return samplePayment(), nil },
-		RefundFunc: func(_, id uint, amount int64) (*models.Payment, error) {
+		RefundFunc: func(_, id uint, amount int64, _ string, _ *uint) (*models.Payment, error) {
 			gotAmount = amount
 			return samplePayment(), nil
 		},

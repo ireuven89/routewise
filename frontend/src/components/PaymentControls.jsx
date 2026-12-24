@@ -17,6 +17,7 @@ const API_ERRORS = {
     'Invalid amount': 'payments.errors.invalidAmount',
     'Payment status does not allow this': 'payments.errors.badState',
     'A cancelled job cannot be charged': 'payments.errors.jobCancelled',
+    'Idempotency key already used for a different refund': 'payments.errors.keyReused',
 };
 
 export const paymentErrorMessage = (error, t) =>

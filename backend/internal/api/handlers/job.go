@@ -349,7 +349,16 @@ func (h *JobHandler) Delete(c *gin.Context) {
 	}
 
 	if err := h.service.Delete(uint(id), organizationID); err != nil {
-		c.JSON(http.StatusNotFound, gin.H{"error": "Job not found"})
+		if errors.Is(err, service.ErrJobHasPayments) {
+			c.JSON(http.StatusConflict, gin.H{"error": "Job has payments and can't be deleted; cancel it instead"})
+			return
+		}
+		if errors.Is(err, service.ErrJobNotFound) {
+			c.JSON(http.StatusNotFound, gin.H{"error": "Job not found"})
+			return
+		}
+		sentry.CaptureException(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete job"})
 		return
 	}
 
