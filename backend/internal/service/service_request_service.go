@@ -28,6 +28,8 @@ type CreateServiceRequestInput struct {
 	Address       string
 	PreferredTime *time.Time
 	Language      string // "he" or "en"; anything else means Hebrew
+	// Optional. Sending the request again with the same key returns the first one.
+	IdempotencyKey string
 }
 
 type SubmitBidInput struct {
@@ -79,6 +81,12 @@ func (s *ServiceRequestService) CreateRequest(ctx context.Context, in CreateServ
 		language = models.LanguageEnglish
 	}
 
+	// The column has no time zone and holds UTC.
+	if in.PreferredTime != nil {
+		utc := in.PreferredTime.UTC()
+		in.PreferredTime = &utc
+	}
+
 	sr := &models.ServiceRequest{
 		Language:      language,
 		AccessToken:   uuid.NewString(),
@@ -92,8 +100,15 @@ func (s *ServiceRequestService) CreateRequest(ctx context.Context, in CreateServ
 		PreferredTime: in.PreferredTime,
 		Status:        models.ServiceRequestStatusOpen,
 	}
-	if err := s.requestRepo.Create(ctx, sr); err != nil {
+	if in.IdempotencyKey != "" {
+		sr.IdempotencyKey = &in.IdempotencyKey
+	}
+	created, err := s.requestRepo.Create(ctx, sr)
+	if err != nil {
 		return nil, err
+	}
+	if !created { // a retry: everyone was already told
+		return sr, nil
 	}
 
 	go s.sendTrackingLinkSMS(sr)
@@ -103,7 +118,7 @@ func (s *ServiceRequestService) CreateRequest(ctx context.Context, in CreateServ
 		sentry.CaptureException(err)
 		return sr, nil
 	}
-	go s.dispatchNewLeadNotifications(sr, matches)
+	go s.dispatchNewLeadNotifications(sr, matches, models.NotificationKindNewLead)
 
 	return sr, nil
 }
@@ -180,6 +195,15 @@ func (s *ServiceRequestService) AwardBid(ctx context.Context, token string, bidI
 	}
 
 	award, err := s.requestRepo.AwardBid(ctx, sr, bidID)
+	if errors.Is(err, repository.ErrServiceRequestNotOpen) {
+		// Choosing the same provider again (a second click, or a retry after a lost reply) is
+		// a success, not an error.
+		current, ferr := s.requestRepo.FindByToken(ctx, token)
+		if ferr == nil && current.Status == models.ServiceRequestStatusAwarded &&
+			current.AwardedBidID != nil && *current.AwardedBidID == bidID {
+			return current, nil
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -200,10 +224,58 @@ func (s *ServiceRequestService) AwardBid(ctx context.Context, token string, bidI
 	return sr, nil
 }
 
+// CancelRequest closes the customer's request while no provider was chosen yet.
+func (s *ServiceRequestService) CancelRequest(ctx context.Context, token string) (*models.ServiceRequest, error) {
+	sr, err := s.requestRepo.FindByToken(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.requestRepo.CancelByCustomer(ctx, sr.ID); err != nil {
+		return nil, err
+	}
+	return s.requestRepo.FindByID(ctx, sr.ID)
+}
+
+// ReopenRequest asks for new offers after the chosen provider cancelled, and alerts the
+// providers in the area again, except the one that cancelled.
+func (s *ServiceRequestService) ReopenRequest(ctx context.Context, token string) (*models.ServiceRequest, error) {
+	sr, err := s.requestRepo.FindByToken(ctx, token)
+	if err != nil {
+		return nil, err
+	}
+	reopened, err := s.requestRepo.Reopen(ctx, sr.ID)
+	if err != nil {
+		return nil, err
+	}
+	sr, err = s.requestRepo.FindByID(ctx, sr.ID)
+	if err != nil || !reopened {
+		return sr, err
+	}
+
+	matches, err := s.requestRepo.FindMatchingOrganizations(ctx, sr.Latitude, sr.Longitude, sr.ServiceType, maxMatchedOrgs)
+	if err != nil {
+		sentry.CaptureException(err)
+		return sr, nil
+	}
+	cancelled, err := s.requestRepo.OrgsThatCancelled(ctx, sr.ID)
+	if err != nil {
+		sentry.CaptureException(err)
+		return sr, nil
+	}
+	var orgs []*repository.MatchedOrg
+	for _, m := range matches {
+		if !cancelled[m.ID] {
+			orgs = append(orgs, m)
+		}
+	}
+	go s.dispatchNewLeadNotifications(sr, orgs, models.NotificationKindLeadReopened)
+	return sr, nil
+}
+
 // dispatchNewLeadNotifications sends a WhatsApp new-lead alert to each matched org. It uses
 // its own timeout context (not the request's, which is cancelled once the HTTP response is
 // written) so the fan-out completes even after CreateRequest has already returned.
-func (s *ServiceRequestService) dispatchNewLeadNotifications(sr *models.ServiceRequest, orgs []*repository.MatchedOrg) {
+func (s *ServiceRequestService) dispatchNewLeadNotifications(sr *models.ServiceRequest, orgs []*repository.MatchedOrg, kind models.NotificationKind) {
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	defer cancel()
 
@@ -213,7 +285,7 @@ func (s *ServiceRequestService) dispatchNewLeadNotifications(sr *models.ServiceR
 		n := &models.ServiceRequestNotification{
 			ServiceRequestID: sr.ID,
 			OrganizationID:   &orgID,
-			Kind:             models.NotificationKindNewLead,
+			Kind:             kind,
 			Channel:          "whatsapp",
 			RecipientPhone:   org.Phone,
 			MessageBody:      message,

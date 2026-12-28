@@ -275,6 +275,8 @@ const he = {
 
     // ─── Jobs ───────────────────────────────────────────────────────────────
     jobs: {
+        cancelConfirmWon: 'הלקוח יראה שביטלתם ויוכל לבחור ספק אחר.',
+        deleteConfirmWon: 'הלקוח יראה שביטלתם ויוכל לבחור ספק אחר. העבודה תימחק לצמיתות.',
         groups: {
             overdue: 'עבר המועד',
             today: 'היום',
@@ -435,6 +437,17 @@ const he = {
 
     // ─── Service Request Tracking (customer bid tracking page) ──────────────
     requestTracking: {
+        statusProviderCancelled: 'הספק ביטל',
+        providerCancelled: '{{name}} ביטלו את העבודה',
+        providerCancelledHint: 'אנחנו מצטערים. פתחו את הבקשה מחדש, וספקים אחרים באזור יוכלו לשלוח לכם הצעות חדשות.',
+        reopen: 'לקבלת הצעות חדשות',
+        reopenFailed: 'לא הצלחנו לפתוח את הבקשה מחדש. נסו שוב.',
+        cancelRequest: 'ביטול הבקשה',
+        keepRequest: 'להשאיר',
+        confirmCancelTitle: 'לבטל את הבקשה?',
+        confirmCancel: 'ספקים לא יוכלו יותר לשלוח לכם הצעות. אי אפשר לשחזר את הבקשה.',
+        cancelFailed: 'הביטול נכשל. נסו שוב.',
+        cancelledHint: 'ביטלתם את הבקשה. ספקים כבר לא רואים אותה.',
         title: 'הבקשה שלכם',
         loading: 'טוענים את הבקשה שלכם...',
         notFound: 'הבקשה לא נמצאה.',
@@ -466,6 +479,9 @@ const he = {
 
     // ─── Leads (org-side, smart dispatching) ─────────────────────────────────
     leads: {
+        reopenedHint: 'הספק שהלקוח בחר ביטל. בדקו את המחיר ושלחו את ההצעה שוב.',
+        cancelledByUs: 'ביטלתם',
+        customerCancelled: 'הלקוח ביטל',
         title: 'לידים',
         subtitle: 'לקוחות באזור שלכם שמחפשים ספק',
         empty: 'אין כרגע לידים פתוחים באזור שלכם.',

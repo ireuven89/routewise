@@ -6,6 +6,8 @@ type CreateServiceCallRequest struct {
 	Customer     ServiceCallCustomer `json:"customer" binding:"required"`
 	Job          ServiceCallJob      `json:"job" binding:"required"`
 	TechnicianID *uint               `json:"technician_id"`
+	// Same key, same service call: a retry returns the first one.
+	IdempotencyKey string `json:"idempotency_key" binding:"max=100"`
 }
 
 type ServiceCallCustomer struct {

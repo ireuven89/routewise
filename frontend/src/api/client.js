@@ -107,6 +107,9 @@ export const serviceRequestsAPI = {
     getByToken: (token) => apiClient.get(`/api/v1/public/service-requests/${token}`),
     awardBid: (token, bidId) =>
         apiClient.post(`/api/v1/public/service-requests/${token}/award`, { bid_id: bidId }),
+    cancel: (token) => apiClient.post(`/api/v1/public/service-requests/${token}/cancel`),
+    // After the chosen provider cancelled: asks for new offers.
+    reopen: (token) => apiClient.post(`/api/v1/public/service-requests/${token}/reopen`),
 };
 
 // Org-side leads/bids API (auth required)

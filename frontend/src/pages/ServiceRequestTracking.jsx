@@ -92,6 +92,7 @@ const STATUS_KEYS = {
     open: 'requestTracking.statusOpen',
     awarded: 'requestTracking.statusAwarded',
     cancelled: 'requestTracking.statusCancelled',
+    provider_cancelled: 'requestTracking.statusProviderCancelled',
 };
 
 const ServiceRequestTracking = () => {
@@ -105,6 +106,7 @@ const ServiceRequestTracking = () => {
     const [notFound, setNotFound] = useState(false);
     const [refreshing, setRefreshing] = useState(false);
     const [awardingId, setAwardingId] = useState(null);
+    const [changing, setChanging] = useState(false); // cancelling or reopening
     const loaded = useRef(false);
 
     // Resolves to false when it failed. A failed refresh keeps what is already on screen.
@@ -129,11 +131,13 @@ const ServiceRequestTracking = () => {
     }, [load]);
 
     const isOpen = request?.status === 'open';
+    // After choosing, keep checking too: the provider may cancel.
+    const isLive = isOpen || request?.status === 'awarded';
     useEffect(() => {
-        if (!isOpen || awardingId) return undefined;
+        if (!isLive || awardingId || changing) return undefined;
         const timer = setInterval(() => { if (!document.hidden) load(); }, POLL_MS);
         return () => clearInterval(timer);
-    }, [isOpen, awardingId, load]);
+    }, [isLive, awardingId, changing, load]);
 
     const refresh = async () => {
         setRefreshing(true);
@@ -157,6 +161,26 @@ const ServiceRequestTracking = () => {
         setAwardingId(null);
     };
 
+    const change = async (action, failedKey) => {
+        setChanging(true);
+        try {
+            await action(token);
+        } catch {
+            notify.error(t(failedKey));
+        }
+        await load();
+        setChanging(false);
+    };
+
+    const handleCancel = async () => {
+        const ok = await confirm(t('requestTracking.confirmCancel'), {
+            title: t('requestTracking.confirmCancelTitle'), danger: true,
+            confirmLabel: t('requestTracking.cancelRequest'), cancelLabel: t('requestTracking.keepRequest'),
+        });
+        if (ok) await change(serviceRequestsAPI.cancel, 'requestTracking.cancelFailed');
+    };
+
+    const isOver = request?.status === 'cancelled' || request?.status === 'provider_cancelled';
     const winningBid = bids.find((b) => b.status === 'awarded');
 
     return (
@@ -197,10 +221,31 @@ const ServiceRequestTracking = () => {
                             </Alert>
                         )}
 
+                        {request.status === 'provider_cancelled' && (
+                            <Card>
+                                <h2 className="text-base font-semibold text-gray-900">
+                                    {winningBid
+                                        ? t('requestTracking.providerCancelled', { name: winningBid.organization_name })
+                                        : t('requestTracking.statusProviderCancelled')}
+                                </h2>
+                                <p className="text-sm text-gray-700 mt-1">{t('requestTracking.providerCancelledHint')}</p>
+                                <Button className="w-full sm:w-auto mt-4" loading={changing}
+                                    onClick={() => change(serviceRequestsAPI.reopen, 'requestTracking.reopenFailed')}>
+                                    {t('requestTracking.reopen')}
+                                </Button>
+                            </Card>
+                        )}
+                        {request.status === 'cancelled' && (
+                            <Card>
+                                <p className="text-sm text-gray-700">{t('requestTracking.cancelledHint')}</p>
+                                <Link to="/find-service" className={buttonClass('primary', 'md', 'mt-4')}>{t('requestTracking.newRequest')}</Link>
+                            </Card>
+                        )}
+
                         <RequestSummary request={request} t={t} />
                         {isOpen && <KeepLink t={t} />}
 
-                        <section>
+                        {!isOver && <section>
                             <div className="flex items-center justify-between mb-2">
                                 <h2 className="text-base font-semibold text-gray-900">
                                     {t('requestTracking.bidsHeading')}
@@ -235,7 +280,15 @@ const ServiceRequestTracking = () => {
                                     ))}
                                 </ul>
                             )}
-                        </section>
+                        </section>}
+
+                        {isOpen && (
+                            <div className="text-center">
+                                <Button variant="ghost" onClick={handleCancel} loading={changing} disabled={awardingId !== null}>
+                                    {t('requestTracking.cancelRequest')}
+                                </Button>
+                            </div>
+                        )}
                     </>
                 )}
             </main>

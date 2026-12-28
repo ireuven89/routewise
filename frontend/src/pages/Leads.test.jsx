@@ -220,4 +220,14 @@ describe('Leads page', () => {
         expect(screen.getByText('Loading...')).toBeInTheDocument();
         await waitFor(() => expect(screen.getByText('No open leads in your area right now.')).toBeInTheDocument());
     });
+
+    it('asks for a fresh offer when the customer reopened the request', async () => {
+        leadsAPI.getAll.mockResolvedValue({ data: { leads: [makeLead({ my_bid: { id: 'bid-1', status: 'expired', price: 150 } })] } });
+        renderLeads();
+
+        expect(await screen.findByText(/send your offer again/)).toBeInTheDocument();
+        expect(screen.getByLabelText('Your Price (₪)')).toHaveValue(150);
+        expect(screen.getByRole('button', { name: 'Submit Bid' })).toBeEnabled();
+        expect(screen.queryByText('Bid submitted')).not.toBeInTheDocument();
+    });
 });

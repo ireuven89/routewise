@@ -416,7 +416,7 @@ func TestJobRepository_Delete(t *testing.T) {
 				}
 			}
 			q := normalizeSQL(st.calls[0].query)
-			if q != "DELETE FROM jobs WHERE id = $1 AND organization_id = $2" {
+			if !strings.HasSuffix(q, "DELETE FROM jobs WHERE id = $1 AND organization_id = $2") {
 				t.Errorf("query = %q", q)
 			}
 			assertArgs(t, st.calls[0].args, []driver.Value{int64(5), int64(10)})

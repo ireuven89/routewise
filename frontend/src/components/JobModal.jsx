@@ -1,10 +1,12 @@
 import { useState } from 'react';
 import { format } from 'date-fns';
 import { useLanguage } from '../context/LanguageContext';
+import useSubmitKey from '../hooks/useSubmitKey';
 import { Button, Field, Input, Modal, Select, Textarea } from './ui';
 
 const JobModal = ({ job, customers, technicians, onSave, onClose }) => {
     const { t } = useLanguage();
+    const submitKey = useSubmitKey();
 
     const [formData, setFormData] = useState({
         customer_id: job?.customer_id || '',
@@ -53,7 +55,7 @@ const JobModal = ({ job, customers, technicians, onSave, onClose }) => {
         };
         setSaving(true);
         try {
-            await onSave(jobData);
+            await onSave(job ? jobData : { ...jobData, idempotency_key: submitKey(jobData) });
         } finally {
             setSaving(false);
         }

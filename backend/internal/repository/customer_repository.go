@@ -414,8 +414,16 @@ func (r *CustomerRepository) Update(customer *models.Customer) error {
 	return nil
 }
 
+// Delete removes a customer and, with it, their jobs. If one was won from a customer's request
+// and isn't finished, the request shows that the provider cancelled.
 func (r *CustomerRepository) Delete(id uint, organizationID uint) error {
-	query := `DELETE FROM customers WHERE id = $1 AND organization_id = $2`
+	query := `
+		WITH cancelled AS (
+			UPDATE service_requests SET provider_cancelled_at = NOW()
+			WHERE status = 'awarded'
+			  AND job_id IN (SELECT id FROM jobs WHERE customer_id = $1 AND organization_id = $2 AND status <> 'completed')
+		)
+		DELETE FROM customers WHERE id = $1 AND organization_id = $2`
 
 	result, err := r.db.Exec(query, id, organizationID)
 	if err != nil {

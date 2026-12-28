@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView, ActivityIndicator, KeyboardAvoidingView, Platform,
 } from 'react-native';
@@ -8,6 +8,7 @@ import ScreenHeader from '../../components/ScreenHeader';
 import PhoneInput from '../../components/PhoneInput';
 import { shared } from './styles';
 import { formatPhone } from '../../utils/phone';
+import { createSubmitKey } from '../../utils/submitKey';
 import { notify } from '../../utils/confirm';
 import { colors } from '../../theme/colors';
 
@@ -21,6 +22,7 @@ const PostJobScreen = ({ navigation, route }) => {
   const [countryCode, setCountryCode] = useState('+972');
   const [phoneNumber, setPhoneNumber] = useState('');
   const [sending, setSending] = useState(false);
+  const submitKey = useRef(createSubmitKey()).current;
 
   useEffect(() => {
     storage.getCustomerProfile().then((p) => {
@@ -46,7 +48,7 @@ const PostJobScreen = ({ navigation, route }) => {
       };
       if (!payload.preferred_time) delete payload.preferred_time;
 
-      const res = await publicApi.createRequest(payload);
+      const res = await publicApi.createRequest({ ...payload, idempotency_key: submitKey(payload) });
       await storage.addMyRequest({
         token: res.access_token,
         id: res.id,

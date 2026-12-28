@@ -301,8 +301,8 @@ func TestJobRepository_Create_SetsInitialAssignment(t *testing.T) {
 			if !strings.Contains(call.query, "assignment_status") {
 				t.Fatalf("insert does not write assignment_status: %s", call.query)
 			}
-			if len(call.args) != 14 {
-				t.Fatalf("expected 14 args, got %d", len(call.args))
+			if len(call.args) != 15 {
+				t.Fatalf("expected 15 args, got %d", len(call.args))
 			}
 			if call.args[13] != tt.wantArg {
 				t.Errorf("assignment_status arg = %#v, want %#v", call.args[13], tt.wantArg)

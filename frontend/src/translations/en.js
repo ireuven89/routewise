@@ -274,6 +274,8 @@ const en = {
 
     // ─── Jobs ───────────────────────────────────────────────────────────────
     jobs: {
+        cancelConfirmWon: 'The customer will see that you cancelled and can choose another provider.',
+        deleteConfirmWon: 'The customer will see that you cancelled and can choose another provider. The job is deleted for good.',
         groups: {
             overdue: 'Past their date',
             today: 'Today',
@@ -434,6 +436,17 @@ const en = {
 
     // ─── Service Request Tracking (customer bid tracking page) ──────────────
     requestTracking: {
+        statusProviderCancelled: 'The provider cancelled',
+        providerCancelled: '{{name}} cancelled',
+        providerCancelledHint: 'Sorry about that. Reopen your request and the other providers nearby can send you new offers.',
+        reopen: 'Get new offers',
+        reopenFailed: 'Could not reopen the request. Please try again.',
+        cancelRequest: 'Cancel request',
+        keepRequest: 'Keep it',
+        confirmCancelTitle: 'Cancel this request?',
+        confirmCancel: 'Providers will no longer be able to send you offers. This can\'t be undone.',
+        cancelFailed: 'Could not cancel. Please try again.',
+        cancelledHint: 'You cancelled this request. Providers can no longer see it.',
         title: 'Your Service Request',
         loading: 'Loading your request...',
         notFound: 'This request could not be found.',
@@ -465,6 +478,9 @@ const en = {
 
     // ─── Leads (org-side, smart dispatching) ─────────────────────────────────
     leads: {
+        reopenedHint: 'The provider this customer chose cancelled. Check your price and send your offer again.',
+        cancelledByUs: 'You cancelled',
+        customerCancelled: 'Customer cancelled',
         title: 'Leads',
         subtitle: 'Customers near you who are looking for a provider',
         empty: 'No open leads in your area right now.',

@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FiCheckCircle, FiCrosshair, FiDroplet, FiMapPin, FiPhone, FiSearch, FiSend, FiWind, FiZap } from 'react-icons/fi';
 import { providersAPI, publicConfigAPI, serviceRequestsAPI } from '../api/client';
+import useSubmitKey from '../hooks/useSubmitKey';
 import { useLanguage } from '../context/LanguageContext';
 import GooglePlacesAutocomplete from '../components/GooglePlacesAutocomplete';
 import ProviderBadge from '../components/ProviderBadge';
@@ -59,7 +60,7 @@ const ProviderCard = ({ provider, t, language }) => {
 
 // Posts the job to every provider in the area and, on success, opens the customer's
 // tracking page where offers will appear.
-const PostJobModal = ({ serviceType, description, requestedTime, location, address, t, onClose }) => {
+const PostJobModal = ({ serviceType, description, requestedTime, location, address, submitKey, t, onClose }) => {
     const { language } = useLanguage();
     const navigate = useNavigate();
     const [name, setName] = useState('');
@@ -72,7 +73,7 @@ const PostJobModal = ({ serviceType, description, requestedTime, location, addre
         if (!ready || status === 'loading') return;
         setStatus('loading');
         try {
-            const res = await serviceRequestsAPI.create({
+            const payload = {
                 service_type: serviceType,
                 description: description.trim(),
                 customer_name: name.trim(),
@@ -83,7 +84,8 @@ const PostJobModal = ({ serviceType, description, requestedTime, location, addre
                 language, // for the texts we send them
                 // The API needs a full timestamp; the picker gives local time without a zone.
                 preferred_time: requestedTime ? new Date(requestedTime).toISOString() : null,
-            });
+            };
+            const res = await serviceRequestsAPI.create({ ...payload, idempotency_key: submitKey(payload) });
             navigate(`/find-service/requests/${res.data.access_token}`);
         } catch {
             setStatus('error');
@@ -171,6 +173,7 @@ const ManualAddress = ({ t, address, located, onAddress, onLocated }) => {
 
 const FindService = () => {
     const { t, language } = useLanguage();
+    const submitKey = useSubmitKey(); // kept here so closing and reopening the form keeps the key
 
     const [maps, setMaps] = useState({ state: 'loading' }); // loading | ready (with key) | off
     const [location, setLocation] = useState(null);
@@ -343,6 +346,7 @@ const FindService = () => {
 
             {showPostJob && (
                 <PostJobModal
+                    submitKey={submitKey}
                     serviceType={serviceType}
                     description={description}
                     requestedTime={requestedTime}
