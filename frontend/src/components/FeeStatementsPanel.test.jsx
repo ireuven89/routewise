@@ -1,4 +1,4 @@
-import { render, screen, within } from '@testing-library/react';
+import { render, screen, waitFor, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import '@testing-library/jest-dom';
 
@@ -10,6 +10,7 @@ jest.mock('../api/client', () => ({
     paymentsAPI: {
         getFees: jest.fn(),
         getFeeStatement: jest.fn(),
+        startFeeCheckout: jest.fn(),
     },
 }));
 
@@ -265,5 +266,263 @@ describe('FeeStatementsPanel', () => {
 
         expect(await screen.findByText('טעינת עמלות RouteWise נכשלה')).toBeInTheDocument();
         console.error.mockRestore();
+    });
+});
+
+// ─── Pay now ─────────────────────────────────────────────────────────────────
+
+describe('FeeStatementsPanel — Pay now', () => {
+    const originalLocation = window.location;
+    let assign;
+
+    // jsdom's window.location can't be spied on; swap in a stub and restore it afterwards.
+    const setLocation = (search = '') => {
+        assign = jest.fn();
+        delete window.location;
+        window.location = { ...originalLocation, href: `http://localhost/payments${search}`, search, assign };
+    };
+
+    beforeEach(() => setLocation());
+
+    afterEach(() => {
+        window.location = originalLocation;
+        if (console.error.mockRestore) console.error.mockRestore();
+    });
+
+    const twoStatements = (overrides = {}) => makeFees({
+        online_payment: true,
+        statements: [makeStatement({ id: 4 }), makeStatement({ id: 5, month: '2026-10', status: 'paid' })],
+        ...overrides,
+    });
+
+    const httpError = (status) => Object.assign(new Error(`HTTP ${status}`), { response: { status } });
+
+    it('shows Pay now only on open statements when online payment is on', async () => {
+        paymentsAPI.getFees.mockResolvedValue({ data: twoStatements() });
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        const openRow = await screen.findByTestId('statement-row-4');
+        expect(within(openRow).getByRole('button', { name: 'Pay now' })).toBeEnabled();
+        expect(screen.getByTestId('pay-now-4')).toBeInTheDocument();
+        expect(screen.queryByTestId('pay-now-5')).not.toBeInTheDocument();
+        expect(within(screen.getByTestId('statement-row-5')).queryByRole('button', { name: 'Pay now' })).not.toBeInTheDocument();
+        expect(screen.getByTestId('fees-pay-hint')).toHaveTextContent('Pay by card or Bit');
+    });
+
+    it.each([
+        ['false', { online_payment: false }],
+        ['missing', { online_payment: undefined }],
+    ])('hides Pay now and the hint when online_payment is %s', async (_name, overrides) => {
+        paymentsAPI.getFees.mockResolvedValue({ data: twoStatements(overrides) });
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        await screen.findByTestId('statement-row-4');
+        expect(screen.queryByRole('button', { name: 'Pay now' })).not.toBeInTheDocument();
+        expect(screen.queryByTestId('fees-pay-hint')).not.toBeInTheDocument();
+    });
+
+    it('hides the pay hint when nothing is due', async () => {
+        paymentsAPI.getFees.mockResolvedValue({ data: twoStatements({ open_fee_agorot: 0 }) });
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        await screen.findByTestId('fees-panel');
+        expect(screen.queryByTestId('fees-pay-hint')).not.toBeInTheDocument();
+    });
+
+    it('starts the checkout and sends the browser to the payment page', async () => {
+        paymentsAPI.getFees.mockResolvedValue({ data: twoStatements() });
+        paymentsAPI.startFeeCheckout.mockResolvedValue({
+            data: { id: 9, statement_id: 4, checkout_url: 'https://pay.example.com/c/abc', status: 'pending' },
+        });
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        userEvent.click(await screen.findByRole('button', { name: 'Pay now' }));
+
+        await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay.example.com/c/abc'));
+        expect(paymentsAPI.startFeeCheckout).toHaveBeenCalledTimes(1);
+        expect(paymentsAPI.startFeeCheckout).toHaveBeenCalledWith(4);
+        // Still "Opening…" while the browser navigates away.
+        expect(screen.getByTestId('pay-now-4')).toHaveTextContent('Opening…');
+    });
+
+    it('disables the button and shows Opening… while the checkout is pending', async () => {
+        paymentsAPI.getFees.mockResolvedValue({
+            data: twoStatements({ statements: [makeStatement({ id: 4 }), makeStatement({ id: 6, month: '2026-09' })] }),
+        });
+        let resolve;
+        paymentsAPI.startFeeCheckout.mockReturnValue(new Promise((r) => { resolve = r; }));
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        userEvent.click(await screen.findByTestId('pay-now-4'));
+
+        const btn = screen.getByTestId('pay-now-4');
+        expect(btn).toBeDisabled();
+        expect(btn).toHaveTextContent('Opening…');
+        // Other open statements can't start a second checkout meanwhile.
+        expect(screen.getByTestId('pay-now-6')).toBeDisabled();
+        expect(screen.getByTestId('pay-now-6')).toHaveTextContent('Pay now');
+
+        userEvent.click(btn);
+        expect(paymentsAPI.startFeeCheckout).toHaveBeenCalledTimes(1);
+
+        resolve({ data: { checkout_url: 'https://pay.example.com/c/x' } });
+        await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay.example.com/c/x'));
+    });
+
+    it('shows alreadyPaid and reloads the fees on 409', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        let resolveReload;
+        paymentsAPI.getFees
+            .mockResolvedValueOnce({ data: twoStatements() })
+            .mockReturnValueOnce(new Promise((r) => { resolveReload = r; }));
+        paymentsAPI.startFeeCheckout.mockRejectedValue(httpError(409));
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        userEvent.click(await screen.findByRole('button', { name: 'Pay now' }));
+
+        await waitFor(() => expect(paymentsAPI.getFees).toHaveBeenCalledTimes(2));
+        expect(assign).not.toHaveBeenCalled();
+
+        resolveReload({
+            data: twoStatements({ open_fee_agorot: 0, statements: [makeStatement({ id: 4, status: 'paid' })] }),
+        });
+        expect(await screen.findByText('This statement is already paid.')).toBeInTheDocument();
+        expect(screen.queryByTestId('pay-now-4')).not.toBeInTheDocument();
+        expect(within(screen.getByTestId('statement-row-4')).getByText('Paid')).toBeInTheDocument();
+    });
+
+    // Regression: the reload's success used to clear the alreadyPaid message.
+    it('keeps the alreadyPaid message after the reload finishes', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        paymentsAPI.getFees
+            .mockResolvedValueOnce({ data: twoStatements() })
+            .mockResolvedValueOnce({
+                data: twoStatements({ open_fee_agorot: 0, statements: [makeStatement({ id: 4, status: 'paid' })] }),
+            });
+        paymentsAPI.startFeeCheckout.mockRejectedValue(httpError(409));
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        userEvent.click(await screen.findByRole('button', { name: 'Pay now' }));
+
+        await waitFor(() => expect(screen.queryByTestId('pay-now-4')).not.toBeInTheDocument());
+        expect(screen.getByText('This statement is already paid.')).toBeInTheDocument();
+    });
+
+    it('shows payUnavailable on 503 and re-enables the button', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        paymentsAPI.getFees.mockResolvedValue({ data: twoStatements() });
+        paymentsAPI.startFeeCheckout.mockRejectedValue(httpError(503));
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        userEvent.click(await screen.findByRole('button', { name: 'Pay now' }));
+
+        expect(await screen.findByText('Online payment is not available right now.')).toBeInTheDocument();
+        expect(screen.getByTestId('pay-now-4')).toBeEnabled();
+        expect(screen.getByTestId('pay-now-4')).toHaveTextContent('Pay now');
+        expect(paymentsAPI.getFees).toHaveBeenCalledTimes(1);
+        expect(assign).not.toHaveBeenCalled();
+    });
+
+    it.each([
+        ['a 500', () => Promise.reject(httpError(500))],
+        ['a network error', () => Promise.reject(new Error('Network Error'))],
+        ['a response without checkout_url', () => Promise.resolve({ data: { id: 9, checkout_url: null } })],
+    ])('shows payFailed on %s', async (_name, impl) => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        paymentsAPI.getFees.mockResolvedValue({ data: twoStatements() });
+        paymentsAPI.startFeeCheckout.mockImplementation(impl);
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        userEvent.click(await screen.findByRole('button', { name: 'Pay now' }));
+
+        expect(await screen.findByText('Could not open the payment page. Try again.')).toBeInTheDocument();
+        expect(screen.getByTestId('pay-now-4')).toBeEnabled();
+        expect(screen.getByTestId('fees-panel')).toBeInTheDocument();
+        expect(assign).not.toHaveBeenCalled();
+    });
+
+    it('clears the previous error when trying again', async () => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        paymentsAPI.getFees.mockResolvedValue({ data: twoStatements() });
+        paymentsAPI.startFeeCheckout
+            .mockRejectedValueOnce(httpError(500))
+            .mockReturnValueOnce(new Promise(() => {}));
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        userEvent.click(await screen.findByRole('button', { name: 'Pay now' }));
+        expect(await screen.findByText('Could not open the payment page. Try again.')).toBeInTheDocument();
+
+        userEvent.click(screen.getByTestId('pay-now-4'));
+        await waitFor(() =>
+            expect(screen.queryByText('Could not open the payment page. Try again.')).not.toBeInTheDocument());
+    });
+
+    it('shows the returned notice and Refresh reloads the fees', async () => {
+        setLocation('?fee_checkout=returned');
+        paymentsAPI.getFees
+            .mockResolvedValueOnce({ data: twoStatements() })
+            .mockResolvedValueOnce({
+                data: twoStatements({ open_fee_agorot: 0, statements: [makeStatement({ id: 4, status: 'paid' })] }),
+            });
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        const notice = await screen.findByTestId('fees-returned');
+        expect(notice).toHaveTextContent('Thanks! The statement is marked paid as soon as the payment is confirmed');
+        expect(screen.getByTestId('pay-now-4')).toBeInTheDocument();
+
+        userEvent.click(within(notice).getByRole('button', { name: 'Refresh' }));
+
+        await waitFor(() => expect(paymentsAPI.getFees).toHaveBeenCalledTimes(2));
+        await waitFor(() => expect(screen.queryByTestId('pay-now-4')).not.toBeInTheDocument());
+        expect(within(screen.getByTestId('statement-row-4')).getByText('Paid')).toBeInTheDocument();
+    });
+
+    it.each([
+        ['no query', ''],
+        ['another fee_checkout value', '?fee_checkout=cancelled'],
+    ])('does not show the returned notice with %s', async (_name, search) => {
+        setLocation(search);
+        paymentsAPI.getFees.mockResolvedValue({ data: twoStatements() });
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        await screen.findByTestId('fees-panel');
+        expect(screen.queryByTestId('fees-returned')).not.toBeInTheDocument();
+    });
+
+    it('is in Hebrew by default', async () => {
+        localStorage.removeItem('language');
+        setLocation('?fee_checkout=returned');
+        let resolve;
+        paymentsAPI.getFees.mockResolvedValue({ data: twoStatements() });
+        paymentsAPI.startFeeCheckout.mockReturnValue(new Promise((r) => { resolve = r; }));
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        const btn = await screen.findByRole('button', { name: 'לתשלום' });
+        expect(btn).toHaveAttribute('data-testid', 'pay-now-4');
+        expect(screen.getByTestId('fees-pay-hint')).toHaveTextContent('תשלום בכרטיס אשראי או בביט');
+        expect(screen.getByTestId('fees-returned')).toHaveTextContent('תודה!');
+        expect(screen.getByRole('button', { name: 'רענון' })).toBeInTheDocument();
+
+        userEvent.click(btn);
+        expect(screen.getByTestId('pay-now-4')).toHaveTextContent('פותח…');
+        resolve({ data: { checkout_url: 'https://pay.example.com/c/he' } });
+        await waitFor(() => expect(assign).toHaveBeenCalledWith('https://pay.example.com/c/he'));
+    });
+
+    it.each([
+        [409, 'הדוח הזה כבר שולם.'],
+        [503, 'תשלום מקוון אינו זמין כרגע.'],
+        [500, 'לא הצלחנו לפתוח את דף התשלום. נסו שוב.'],
+    ])('shows the Hebrew error for %s', async (status, message) => {
+        jest.spyOn(console, 'error').mockImplementation(() => {});
+        localStorage.removeItem('language');
+        paymentsAPI.getFees
+            .mockResolvedValueOnce({ data: twoStatements() })
+            .mockResolvedValue({ data: twoStatements() }); // 409 reloads the fees
+        paymentsAPI.startFeeCheckout.mockRejectedValue(httpError(status));
+        renderWithLanguage(<FeeStatementsPanel />);
+
+        userEvent.click(await screen.findByRole('button', { name: 'לתשלום' }));
+        expect(await screen.findByText(message)).toBeInTheDocument();
     });
 });

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net/http"
 	"time"
 
 	"github.com/ireuven89/routewise/internal/models"
@@ -28,6 +29,7 @@ type feeStatementStore interface {
 	FindStatement(ctx context.Context, id, organizationID uint) (*models.FeeStatement, error)
 	MarkStatementPaid(ctx context.Context, id uint, reference *string, by string, at time.Time) error
 	UnpaidCompletedJobs(ctx context.Context, f repository.UnpaidJobFilters) ([]models.UnpaidCompletedJob, error)
+	feeCheckoutStore
 }
 
 // BillingConfig comes from the server's environment.
@@ -38,6 +40,10 @@ type BillingConfig struct {
 	UnpaidSince *time.Time
 	// PaymentInstructions tells organizations how to pay RouteWise (bank details, Bit number).
 	PaymentInstructions string
+	// Checkout lets organizations pay statements online ("Pay now"); nil turns it off.
+	Checkout FeeCheckoutGateway
+	// CheckoutReturnURL is where the provider sends the payer back after paying.
+	CheckoutReturnURL string
 }
 
 const DefaultUnpaidAfterDays = 7
@@ -49,6 +55,8 @@ type OrganizationFees struct {
 	OpenFeeAgorot       int64                  `json:"open_fee_agorot"`     // issued, not yet paid
 	UnbilledFeeAgorot   int64                  `json:"unbilled_fee_agorot"` // not on a statement yet
 	PaymentInstructions string                 `json:"payment_instructions"`
+	// OnlinePayment: open statements can be paid online ("Pay now").
+	OnlinePayment bool `json:"online_payment"`
 }
 
 // UnpaidJobs is the audit list plus the threshold that produced it.
@@ -69,6 +77,10 @@ type BillingService interface {
 	OrganizationFees(ctx context.Context, organizationID uint) (*OrganizationFees, error)
 	// UnpaidJobs: organizationID 0 means every organization (platform admins).
 	UnpaidJobs(ctx context.Context, organizationID uint) (*UnpaidJobs, error)
+	// StartCheckout opens the payment provider's page for an open statement ("Pay now").
+	StartCheckout(ctx context.Context, organizationID, statementID uint, createdBy *uint, payerEmail string) (*models.FeeCheckout, error)
+	// HandleCheckoutWebhook applies the provider's callback; "paid" marks the statement paid.
+	HandleCheckoutWebhook(ctx context.Context, provider string, header http.Header, body []byte) error
 }
 
 type BillingSvc struct {
@@ -155,6 +167,7 @@ func (s *BillingSvc) OrganizationFees(ctx context.Context, organizationID uint) 
 	out := &OrganizationFees{
 		Currency: "ILS", Statements: statements, UnbilledFeeAgorot: unbilled,
 		PaymentInstructions: s.cfg.PaymentInstructions,
+		OnlinePayment:       s.cfg.Checkout != nil,
 	}
 	for _, st := range statements {
 		if st.Status == models.FeeStatementOpen {

@@ -60,6 +60,11 @@ const FeeStatementsPanel = () => {
     const [fees, setFees] = useState(null);
     const [error, setError] = useState('');
     const [open, setOpen] = useState({}); // statement id -> statement with lines
+    const [paying, setPaying] = useState(null); // statement id whose payment page is opening
+    // The payment provider sends the payer back to /payments?fee_checkout=returned.
+    const [returned] = useState(
+        () => new URLSearchParams(window.location.search).get('fee_checkout') === 'returned'
+    );
 
     const money = (a) => formatAgorot(a, language);
 
@@ -75,6 +80,31 @@ const FeeStatementsPanel = () => {
     }, [t]);
 
     useEffect(() => { load(); }, [load]);
+
+    // "Pay now": open the payment provider's page (card or Bit) for an open statement.
+    const payNow = async (id) => {
+        setPaying(id);
+        setError('');
+        try {
+            const res = await paymentsAPI.startFeeCheckout(id);
+            const url = res.data && res.data.checkout_url;
+            if (!url) throw new Error('no checkout url');
+            window.location.assign(url);
+        } catch (err) {
+            console.error('Failed to start fee checkout:', err);
+            const status = err.response && err.response.status;
+            if (status === 409) {
+                // Reload first: a successful load clears the error.
+                await load();
+                setError(t('payments.fees.alreadyPaid'));
+            } else if (status === 503) {
+                setError(t('payments.fees.payUnavailable'));
+            } else {
+                setError(t('payments.fees.payFailed'));
+            }
+            setPaying(null);
+        }
+    };
 
     const toggle = async (id) => {
         if (open[id]) {
@@ -112,6 +142,19 @@ const FeeStatementsPanel = () => {
                 </div>
             </div>
 
+            {returned && (
+                <div className="mt-4 flex items-center justify-between gap-3 rounded-xl bg-green-50 p-3 text-sm text-green-800" data-testid="fees-returned">
+                    <p>{t('payments.fees.returned')}</p>
+                    <button onClick={load} className="shrink-0 text-xs font-medium text-green-900 hover:opacity-70">
+                        {t('payments.fees.refresh')}
+                    </button>
+                </div>
+            )}
+
+            {fees.online_payment && fees.open_fee_agorot > 0 && (
+                <p className="mt-4 text-sm text-gray-600" data-testid="fees-pay-hint">{t('payments.fees.payNowHint')}</p>
+            )}
+
             {fees.payment_instructions && fees.open_fee_agorot > 0 && (
                 <div className="mt-4 rounded-xl bg-blue-50 p-3 text-sm text-blue-900" data-testid="fees-instructions">
                     <p className="font-medium">{t('payments.fees.howToPay')}</p>
@@ -136,7 +179,17 @@ const FeeStatementsPanel = () => {
                     </thead>
                     <tbody className="divide-y divide-gray-50">
                         {statements.map((s) => (
-                            <FeeRow key={s.id} s={s} money={money} detail={open[s.id]} onToggle={() => toggle(s.id)} />
+                            <FeeRow
+                                key={s.id}
+                                s={s}
+                                money={money}
+                                detail={open[s.id]}
+                                onToggle={() => toggle(s.id)}
+                                canPay={!!fees.online_payment && s.status === 'open'}
+                                paying={paying === s.id}
+                                payDisabled={paying !== null}
+                                onPay={() => payNow(s.id)}
+                            />
                         ))}
                     </tbody>
                 </table>
@@ -145,7 +198,7 @@ const FeeStatementsPanel = () => {
     );
 };
 
-const FeeRow = ({ s, money, detail, onToggle }) => {
+const FeeRow = ({ s, money, detail, onToggle, canPay, paying, payDisabled, onPay }) => {
     const { t } = useLanguage();
     return (
         <>
@@ -154,7 +207,17 @@ const FeeRow = ({ s, money, detail, onToggle }) => {
                 <td className="py-2 text-end text-gray-500">{money(s.collected_agorot)}</td>
                 <td className="py-2 text-end font-semibold">{money(s.fee_agorot)}</td>
                 <td className="py-2 ps-4"><StatementStatus status={s.status} /></td>
-                <td className="py-2 text-end">
+                <td className="py-2 text-end whitespace-nowrap">
+                    {canPay && (
+                        <button
+                            onClick={onPay}
+                            disabled={payDisabled}
+                            data-testid={`pay-now-${s.id}`}
+                            className="me-3 rounded-lg bg-[#1e3a5f] px-3 py-1 text-xs font-semibold text-white hover:opacity-90 disabled:opacity-50"
+                        >
+                            {paying ? t('payments.fees.opening') : t('payments.fees.payNow')}
+                        </button>
+                    )}
                     <button onClick={onToggle} className="text-xs font-medium text-[#1e3a5f] hover:opacity-70">
                         {detail ? t('payments.fees.hide') : t('payments.fees.details')}
                     </button>

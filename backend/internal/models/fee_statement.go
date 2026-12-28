@@ -80,3 +80,28 @@ type PaymentRefund struct {
 	CreatedBy       *uint     `json:"created_by"`
 	CreatedAt       time.Time `json:"created_at"`
 }
+
+// FeeCheckoutStatus: a checkout is pending until the payment provider reports it paid or failed.
+type FeeCheckoutStatus string
+
+const (
+	FeeCheckoutPending FeeCheckoutStatus = "pending"
+	FeeCheckoutPaid    FeeCheckoutStatus = "paid"
+	FeeCheckoutFailed  FeeCheckoutStatus = "failed"
+)
+
+// FeeCheckout is one attempt to pay a fee statement online, on the payment provider's page.
+type FeeCheckout struct {
+	ID             uint              `json:"id"`
+	StatementID    uint              `json:"statement_id"`
+	OrganizationID uint              `json:"organization_id"`
+	Provider       string            `json:"provider"`
+	ExternalID     *string           `json:"-"`
+	CheckoutURL    *string           `json:"checkout_url"`
+	AmountAgorot   int64             `json:"amount_agorot"`
+	Currency       string            `json:"currency"`
+	Status         FeeCheckoutStatus `json:"status"`
+	CreatedBy      *uint             `json:"-"`
+	CreatedAt      time.Time         `json:"created_at"`
+	PaidAt         *time.Time        `json:"paid_at"`
+}

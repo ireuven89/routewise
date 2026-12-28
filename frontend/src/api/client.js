@@ -129,6 +129,7 @@ export const paymentsAPI = {
     // RouteWise's fee on payments the organization collected itself
     getFees: () => apiClient.get('/api/v1/payments/fees'),
     getFeeStatement: (id) => apiClient.get(`/api/v1/payments/fees/statements/${id}`),
+    startFeeCheckout: (id) => apiClient.post(`/api/v1/payments/fees/statements/${id}/checkout`),
     getUnpaidJobs: () => apiClient.get('/api/v1/payments/unpaid-jobs'),
 };
 
