@@ -171,11 +171,15 @@ func newRouter(db *sql.DB) *gin.Engine {
 	authHandler := handlers.NewAuthHandler(authService)
 	authHandler.PlatformAdmins = admins
 
+	credentialService := service.NewCredentialService(repository.NewCredentialRepository(db), documents)
+	workerHandler := handlers.NewWorkerHandler(service.NewWorkerService(workerRepo, service.NewGeocodingService("")))
+	workerHandler.Credentials = credentialService
+
 	h := handlers.NewHandlers(
 		authHandler,
 		handlers.NewJobHandler(jobService),
 		handlers.NewCustomerHandler(customerService),
-		nil, // workers
+		workerHandler,
 		nil, // files (S3)
 		handlers.NewHealthHandler(db),
 		nil, // geocoding config
@@ -184,6 +188,7 @@ func newRouter(db *sql.DB) *gin.Engine {
 		handlers.NewServiceRequestHandler(serviceRequestService, "http://frontend.test"),
 		handlers.NewPaymentHandler(paymentService),
 		handlers.NewBillingHandler(billingService, admins),
+		handlers.NewCredentialHandler(credentialService),
 	)
 
 	router := gin.New()

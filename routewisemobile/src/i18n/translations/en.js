@@ -75,6 +75,8 @@ const en = {
         bidRejected: 'Declined',
         eta: 'ETA',
         minutes: 'min',
+        badgeLicensed: 'Licensed electrician',
+        badgeCertified: 'Certified',
         refresh: 'Refresh',
     },
     myRequests: {

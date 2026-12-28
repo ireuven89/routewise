@@ -11,6 +11,8 @@ import (
 
 type WorkerHandler struct {
 	workerService service.WorkerService
+	// Credentials, when set, removes a deleted technician's stored documents.
+	Credentials *service.CredentialService
 }
 
 func NewWorkerHandler(service service.WorkerService) *WorkerHandler {
@@ -169,9 +171,21 @@ func (h *WorkerHandler) Delete(c *gin.Context) {
 
 	ctx := c.Request.Context()
 
+	var files []string
+	if h.Credentials != nil {
+		if files, err = h.Credentials.WorkerFiles(ctx, uint(id), organizationID); err != nil {
+			sentry.CaptureException(err)
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to delete worker"})
+			return
+		}
+	}
+
 	if err := h.workerService.Delete(ctx, uint(id), organizationID); err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"error": "Worker not found"})
 		return
+	}
+	if h.Credentials != nil {
+		h.Credentials.DeleteFiles(ctx, files)
 	}
 
 	c.JSON(http.StatusOK, gin.H{"message": "Worker deleted successfully"})

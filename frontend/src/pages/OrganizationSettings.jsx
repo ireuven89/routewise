@@ -2,6 +2,7 @@ import { useState, useEffect } from 'react';
 import { FaMapMarkerAlt, FaShekelSign } from 'react-icons/fa';
 import { FiMapPin } from 'react-icons/fi';
 import Layout from '../components/Layout';
+import InsuranceCard from '../components/InsuranceCard';
 import GooglePlacesAutocomplete from '../components/GooglePlacesAutocomplete';
 import { organizationAPI } from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -175,6 +176,7 @@ const OrganizationSettings = () => {
                 <div className="space-y-6">
                     <ServiceAreaForm />
                     <PricingForm />
+                    <InsuranceCard />
                 </div>
             </div>
         </Layout>

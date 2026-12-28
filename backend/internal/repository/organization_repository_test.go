@@ -117,10 +117,10 @@ func TestFindProvidersInArea_ReturnsProviders(t *testing.T) {
 
 	rows := &fakeRows{
 		cols: []string{"id", "name", "phone", "industry", "formatted_addr",
-			"visit_fee", "repair_estimate_min", "repair_estimate_max", "distance_km"},
+			"visit_fee", "repair_estimate_min", "repair_estimate_max", "distance_km", "badge"},
 		data: [][]driver.Value{
 			{int64(1), "Cool Air Ltd", "050-1111111", "hvac", "1 Herzl St, Tel Aviv",
-				visitFee, repairMin, repairMax, 3.2},
+				visitFee, repairMin, repairMax, 3.2, "licensed"},
 		},
 	}
 
@@ -160,6 +160,9 @@ func TestFindProvidersInArea_ReturnsProviders(t *testing.T) {
 	if p.RepairEstimateMax == nil || *p.RepairEstimateMax != repairMax {
 		t.Errorf("expected repair_max %v, got %v", repairMax, p.RepairEstimateMax)
 	}
+	if p.Badge != "licensed" {
+		t.Errorf("expected badge licensed, got %q", p.Badge)
+	}
 	if p.DistanceKm != 3.2 {
 		t.Errorf("expected distance_km 3.2, got %v", p.DistanceKm)
 	}
@@ -169,10 +172,10 @@ func TestFindProvidersInArea_NullableFeesAreNil(t *testing.T) {
 	// All optional fee columns are NULL → should scan as nil pointers.
 	rows := &fakeRows{
 		cols: []string{"id", "name", "phone", "industry", "formatted_addr",
-			"visit_fee", "repair_estimate_min", "repair_estimate_max", "distance_km"},
+			"visit_fee", "repair_estimate_min", "repair_estimate_max", "distance_km", "badge"},
 		data: [][]driver.Value{
 			{int64(2), "FixIt Pro", "052-9999999", "plumbing", "5 Allenby St",
-				nil, nil, nil, 1.5},
+				nil, nil, nil, 1.5, ""},
 		},
 	}
 
@@ -202,7 +205,7 @@ func TestFindProvidersInArea_NullableFeesAreNil(t *testing.T) {
 func TestFindProvidersInArea_EmptyResult(t *testing.T) {
 	rows := &fakeRows{
 		cols: []string{"id", "name", "phone", "industry", "formatted_addr",
-			"visit_fee", "repair_estimate_min", "repair_estimate_max", "distance_km"},
+			"visit_fee", "repair_estimate_min", "repair_estimate_max", "distance_km", "badge"},
 		data: [][]driver.Value{}, // no rows
 	}
 
@@ -224,10 +227,10 @@ func TestFindProvidersInArea_MultipleProviders(t *testing.T) {
 	vf2 := 150.0
 	rows := &fakeRows{
 		cols: []string{"id", "name", "phone", "industry", "formatted_addr",
-			"visit_fee", "repair_estimate_min", "repair_estimate_max", "distance_km"},
+			"visit_fee", "repair_estimate_min", "repair_estimate_max", "distance_km", "badge"},
 		data: [][]driver.Value{
-			{int64(1), "Provider A", "050-1111111", "hvac", "Address A", vf1, nil, nil, 1.0},
-			{int64(2), "Provider B", "050-2222222", "hvac", "Address B", vf2, nil, nil, 2.5},
+			{int64(1), "Provider A", "050-1111111", "hvac", "Address A", vf1, nil, nil, 1.0, "certified"},
+			{int64(2), "Provider B", "050-2222222", "hvac", "Address B", vf2, nil, nil, 2.5, ""},
 		},
 	}
 

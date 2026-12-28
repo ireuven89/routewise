@@ -63,8 +63,9 @@ type ServiceRequestBid struct {
 	ID                uint      `json:"id"`
 	ServiceRequestID  uint      `json:"service_request_id"`
 	OrganizationID    uint      `json:"organization_id"`
-	OrganizationName  string    `json:"organization_name,omitempty"` // joined in for customer-facing listing
-	OrganizationPhone string    `json:"-"`                           // joined in for internal WhatsApp notification use only
+	OrganizationName  string    `json:"organization_name,omitempty"`  // joined in for customer-facing listing
+	OrganizationBadge string    `json:"organization_badge,omitempty"` // "licensed" or "certified", customer-facing listing only
+	OrganizationPhone string    `json:"-"`                            // joined in for internal WhatsApp notification use only
 	Price             float64   `json:"price"`
 	EtaMinutes        *int      `json:"eta_minutes,omitempty"`
 	Message           string    `json:"message"`

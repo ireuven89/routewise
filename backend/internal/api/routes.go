@@ -94,6 +94,12 @@ func SetupRoutes(router *gin.Engine, h handlers.Handlers) {
 			orgOnly.PUT("/workers/:id", h.Technician.Update)
 			orgOnly.DELETE("/workers/:id", h.Technician.Delete)
 
+			// Licences, certificates and insurance
+			orgOnly.GET("/credentials", h.Credential.List)
+			orgOnly.POST("/credentials", h.Credential.Upload)
+			orgOnly.GET("/credentials/:id/file", h.Credential.File)
+			orgOnly.DELETE("/credentials/:id", h.Credential.Delete)
+
 			// Organization settings (service area + pricing)
 			orgOnly.PUT("/organization/service-area", h.Provider.UpdateServiceArea)
 			orgOnly.PUT("/organization/service-offer", h.Provider.UpdateServiceOffer)
@@ -131,6 +137,11 @@ func SetupRoutes(router *gin.Engine, h handlers.Handlers) {
 			admin.GET("/fee-statements/:id", h.Billing.AdminGetStatement)
 			admin.POST("/fee-statements/:id/mark-paid", h.Billing.AdminMarkStatementPaid)
 			admin.GET("/unpaid-jobs", h.Billing.AdminUnpaidJobs)
+
+			admin.GET("/credentials", h.Credential.AdminList)
+			admin.GET("/credentials/:id/file", h.Credential.AdminFile)
+			admin.POST("/credentials/:id/approve", h.Credential.AdminApprove)
+			admin.POST("/credentials/:id/reject", h.Credential.AdminReject)
 		}
 	}
 }

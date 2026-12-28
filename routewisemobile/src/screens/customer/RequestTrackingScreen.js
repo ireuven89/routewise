@@ -5,6 +5,7 @@ import {
 import { publicApi } from '../../services/api';
 import { useLanguage, useRTL } from '../../i18n/LanguageContext';
 import ScreenHeader from '../../components/ScreenHeader';
+import ProviderBadge from './ProviderBadge';
 import { shared, requestStatusColor, requestStatusKey } from './styles';
 import { formatMoney } from '../../utils/format';
 import { confirm, notify } from '../../utils/confirm';
@@ -75,6 +76,7 @@ const RequestTrackingScreen = ({ navigation, route }) => {
           <Text style={[styles.orgName, rtl.text]}>{bid.organization_name}</Text>
           <Text style={styles.price}>{formatMoney(bid.price)}</Text>
         </View>
+        <ProviderBadge badge={bid.organization_badge} />
         {bid.eta_minutes != null ? (
           <Text style={[shared.hint, rtl.text]}>
             ⏱ {t('requestTracking.eta')}: {bid.eta_minutes} {t('requestTracking.minutes')}

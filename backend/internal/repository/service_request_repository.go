@@ -258,7 +258,8 @@ func (r *ServiceRequestRepository) UpsertBid(ctx context.Context, bid *models.Se
 func (r *ServiceRequestRepository) ListBidsForRequest(ctx context.Context, requestID uint) ([]*models.ServiceRequestBid, error) {
 	query := `
 		SELECT b.id, b.service_request_id, b.organization_id, o.name, o.phone,
-		       b.price, b.eta_minutes, b.message, b.status, b.created_at, b.updated_at
+		       b.price, b.eta_minutes, b.message, b.status, b.created_at, b.updated_at,
+		       ` + organizationBadgeSQL + `
 		FROM service_request_bids b
 		JOIN organizations o ON o.id = b.organization_id
 		WHERE b.service_request_id = $1
@@ -276,7 +277,7 @@ func (r *ServiceRequestRepository) ListBidsForRequest(ctx context.Context, reque
 		var eta sql.NullInt64
 		if err := rows.Scan(
 			&b.ID, &b.ServiceRequestID, &b.OrganizationID, &b.OrganizationName, &b.OrganizationPhone,
-			&b.Price, &eta, &b.Message, &b.Status, &b.CreatedAt, &b.UpdatedAt,
+			&b.Price, &eta, &b.Message, &b.Status, &b.CreatedAt, &b.UpdatedAt, &b.OrganizationBadge,
 		); err != nil {
 			return nil, err
 		}

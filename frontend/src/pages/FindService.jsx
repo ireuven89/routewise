@@ -4,6 +4,7 @@ import { FiCheckCircle, FiCrosshair, FiDroplet, FiMapPin, FiPhone, FiSearch, FiS
 import { providersAPI, publicConfigAPI, serviceRequestsAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
 import GooglePlacesAutocomplete from '../components/GooglePlacesAutocomplete';
+import ProviderBadge from '../components/ProviderBadge';
 import PublicHeader from '../components/PublicHeader';
 import { ListSkeleton } from '../components/Skeleton';
 import { Alert, Avatar, Button, Card, EmptyState, Field, Input, Modal, Textarea, buttonClass } from '../components/ui';
@@ -24,6 +25,7 @@ const ProviderCard = ({ provider, t, language }) => {
                     <Avatar name={provider.name} />
                     <div className="min-w-0 flex-1">
                         <h3 className="text-base font-semibold text-gray-900 break-words"><bdi>{provider.name}</bdi></h3>
+                        <ProviderBadge badge={provider.badge} className="mt-1" />
                         <p className="text-sm text-gray-600 mt-0.5">
                             {provider.distance_km.toFixed(1)} {t('findService.away')}
                             {provider.address && <> · <bdi>{provider.address}</bdi></>}

@@ -126,6 +126,7 @@ type ProviderResult struct {
 	RepairEstimateMin *float64 `json:"repair_estimate_min"`
 	RepairEstimateMax *float64 `json:"repair_estimate_max"`
 	DistanceKm        float64  `json:"distance_km"`
+	Badge             string   `json:"badge"` // "licensed", "certified" or empty
 }
 
 // FindProvidersInArea returns organizations whose service radius covers the given location.
@@ -133,7 +134,8 @@ type ProviderResult struct {
 func (r *OrganizationRepository) FindProvidersInArea(ctx context.Context, lat, lng float64, serviceType string, limit int) ([]*ProviderResult, error) {
 	q := `
 		SELECT id, name, phone, industry, formatted_addr,
-		       visit_fee, repair_estimate_min, repair_estimate_max, distance_km
+		       visit_fee, repair_estimate_min, repair_estimate_max, distance_km,
+		       ` + organizationBadgeSQL + `
 		FROM (
 		    SELECT id, name, phone, industry,
 		           COALESCE(formatted_address, address, '') AS formatted_addr,
@@ -150,7 +152,7 @@ func (r *OrganizationRepository) FindProvidersInArea(ctx context.Context, lat, l
 		      AND longitude IS NOT NULL
 		      AND industry = $3
 		      AND visit_fee IS NOT NULL
-		) sub
+		) o
 		WHERE distance_km <= service_radius_km
 		ORDER BY distance_km ASC
 		LIMIT $4
@@ -168,7 +170,7 @@ func (r *OrganizationRepository) FindProvidersInArea(ctx context.Context, lat, l
 		var visitFee, repairMin, repairMax sql.NullFloat64
 		err = rows.Scan(
 			&p.ID, &p.Name, &p.Phone, &p.Industry, &p.Address,
-			&visitFee, &repairMin, &repairMax, &p.DistanceKm,
+			&visitFee, &repairMin, &repairMax, &p.DistanceKm, &p.Badge,
 		)
 		if err != nil {
 			return nil, err
