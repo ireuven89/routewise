@@ -14,6 +14,7 @@ jest.mock('../api/client', () => ({
         getStatement: jest.fn(),
         markStatementPaid: jest.fn(),
         getUnpaidJobs: jest.fn(),
+        listCredentials: jest.fn(),
     },
 }));
 
@@ -47,6 +48,7 @@ beforeEach(() => {
     window.alert = jest.fn();
     window.prompt = jest.fn();
     adminAPI.listStatements.mockResolvedValue({ data: [makeStatement()] });
+    adminAPI.listCredentials.mockResolvedValue({ data: { credentials: [] } });
     adminAPI.getUnpaidJobs.mockResolvedValue({ data: { after_days: 7, jobs: [] } });
 });
 

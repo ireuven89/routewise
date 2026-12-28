@@ -6,10 +6,11 @@ import '@testing-library/jest-dom';
 import OrganizationSettings from './OrganizationSettings';
 import { AuthProvider } from '../context/AuthContext';
 import { LanguageProvider } from '../context/LanguageContext';
-import { authAPI, organizationAPI } from '../api/client';
+import { authAPI, credentialsAPI, organizationAPI } from '../api/client';
 
 jest.mock('../api/client', () => ({
     authAPI: { getCurrentUser: jest.fn() },
+    credentialsAPI: { getAll: jest.fn() },
     organizationAPI: { updateServiceArea: jest.fn(), updateServiceOffer: jest.fn() },
 }));
 jest.mock('../hooks/useGoogleMapsKey', () => () => '');
@@ -30,6 +31,7 @@ beforeEach(() => {
     localStorage.setItem('token', 'tok');
     jest.clearAllMocks();
     authAPI.getCurrentUser.mockResolvedValue({ data: { user: { id: 1 }, organization } });
+    credentialsAPI.getAll.mockResolvedValue({ data: { credentials: [] } });
     organizationAPI.updateServiceArea.mockResolvedValue({});
     organizationAPI.updateServiceOffer.mockResolvedValue({});
 });

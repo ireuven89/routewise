@@ -5,6 +5,7 @@ import { adminAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
 import { formatAgorot } from '../utils/money';
 import { StatementLines, StatementStatus, formatMonth } from '../components/FeeStatementsPanel';
+import CredentialReviewPanel from '../components/CredentialReviewPanel';
 import UnpaidJobsPanel from '../components/UnpaidJobsPanel';
 import { Button, Card, EmptyState, useFeedback } from '../components/ui';
 import { FiLock } from 'react-icons/fi';
@@ -99,6 +100,8 @@ const PlatformAdmin = () => {
             <div>
                 <h1 className="text-2xl font-bold text-gray-900">{t('admin.title')}</h1>
                 <p className="text-sm text-gray-600 mt-1 mb-6">{t('admin.subtitle')}</p>
+
+                <CredentialReviewPanel />
 
                 <section className="mb-8 bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
                     <h2 className="text-lg font-semibold text-gray-900">{t('admin.issueTitle')}</h2>

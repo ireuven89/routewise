@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, FlatList, ActivityIndicator, Linking, Sty
 import { publicApi } from '../../services/api';
 import { useLanguage, useRTL } from '../../i18n/LanguageContext';
 import ScreenHeader from '../../components/ScreenHeader';
+import ProviderBadge from './ProviderBadge';
 import { shared } from './styles';
 import { formatMoney } from '../../utils/format';
 import { colors, theme } from '../../theme/colors';
@@ -37,6 +38,7 @@ const ProviderResultsScreen = ({ navigation, route }) => {
           <Text style={styles.distance}>{Number(item.distance_km).toFixed(1)} {t('findService.away')}</Text>
         ) : null}
       </View>
+      <ProviderBadge badge={item.badge} />
       {item.address ? <Text style={[shared.hint, rtl.text]}>📍 {item.address}</Text> : null}
 
       <View style={[styles.prices, rtl.row]}>

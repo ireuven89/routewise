@@ -3,6 +3,7 @@ import { Link, useParams } from 'react-router-dom';
 import { FiCheck, FiClock, FiLink, FiMapPin, FiRefreshCw, FiSearch, FiTool } from 'react-icons/fi';
 import { serviceRequestsAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
+import ProviderBadge from '../components/ProviderBadge';
 import PublicHeader from '../components/PublicHeader';
 import { ListSkeleton } from '../components/Skeleton';
 import { Alert, Badge, Button, Card, EmptyState, buttonClass, useFeedback } from '../components/ui';
@@ -17,6 +18,7 @@ const BidCard = ({ bid, t, language, canAward, onAward, awarding, disabled }) =>
             <div className="flex items-start justify-between gap-4">
                 <div className="min-w-0">
                     <h3 className="text-base font-semibold text-gray-900 break-words">{bid.organization_name}</h3>
+                    <ProviderBadge badge={bid.organization_badge} className="mt-1" />
                     {bid.eta_minutes != null && (
                         <p className="flex items-center gap-1.5 text-sm text-gray-600 mt-1">
                             <FiClock className="w-4 h-4 flex-shrink-0" aria-hidden="true" />

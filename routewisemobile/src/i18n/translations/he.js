@@ -75,6 +75,8 @@ const he = {
         bidRejected: 'נדחה',
         eta: 'זמן הגעה',
         minutes: 'דק׳',
+        badgeLicensed: 'חשמלאי בעל רישיון',
+        badgeCertified: 'הסמכה מאומתת',
         refresh: 'רענון',
     },
     myRequests: {

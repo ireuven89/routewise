@@ -1,6 +1,7 @@
 package services
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -67,6 +68,24 @@ func (s *S3Service) GetSignedURL(ctx context.Context, s3Key string) (string, err
 		return "", fmt.Errorf("failed to generate presigned URL: %v", err)
 	}
 
+	return request.URL, nil
+}
+
+// PutDocument stores a private document that is already in memory.
+func (s *S3Service) PutDocument(ctx context.Context, key, contentType string, content []byte) error {
+	return s.UploadFile(ctx, bytes.NewReader(content), key, contentType)
+}
+
+// DocumentURL is a presigned link that shows the document in the browser until ttl passes.
+func (s *S3Service) DocumentURL(ctx context.Context, key string, ttl time.Duration) (string, error) {
+	request, err := s3.NewPresignClient(s.client).PresignGetObject(ctx, &s3.GetObjectInput{
+		Bucket:                     aws.String(s.bucketName),
+		Key:                        aws.String(key),
+		ResponseContentDisposition: aws.String("inline"),
+	}, s3.WithPresignExpires(ttl))
+	if err != nil {
+		return "", fmt.Errorf("failed to generate presigned URL: %w", err)
+	}
 	return request.URL, nil
 }
 

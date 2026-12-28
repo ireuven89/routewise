@@ -79,6 +79,17 @@ export const workersAPI = {
     delete: (id) => apiClient.delete(`/api/v1/workers/${id}`),
 };
 
+// Licences, certificates and insurance. upload takes FormData; without the explicit header
+// axios would turn it into JSON and drop the file.
+export const credentialsAPI = {
+    getAll: () => apiClient.get('/api/v1/credentials'),
+    upload: (formData) => apiClient.post('/api/v1/credentials', formData, {
+        headers: { 'Content-Type': 'multipart/form-data' },
+    }),
+    getFile: (id) => apiClient.get(`/api/v1/credentials/${id}/file`),
+    delete: (id) => apiClient.delete(`/api/v1/credentials/${id}`),
+};
+
 // Service Calls API
 export const serviceCallsAPI = {
     create: (data) => apiClient.post('/api/v1/service_calls', data),
@@ -142,6 +153,10 @@ export const adminAPI = {
     markStatementPaid: (id, reference) =>
         apiClient.post(`/api/v1/admin/fee-statements/${id}/mark-paid`, { reference: reference || '' }),
     getUnpaidJobs: () => apiClient.get('/api/v1/admin/unpaid-jobs'),
+    listCredentials: (status) => apiClient.get('/api/v1/admin/credentials', { params: { status } }),
+    getCredentialFile: (id) => apiClient.get(`/api/v1/admin/credentials/${id}/file`),
+    approveCredential: (id) => apiClient.post(`/api/v1/admin/credentials/${id}/approve`),
+    rejectCredential: (id, reason) => apiClient.post(`/api/v1/admin/credentials/${id}/reject`, { reason }),
 };
 
 // Dashboard API

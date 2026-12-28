@@ -63,6 +63,13 @@ func main() {
 
 	//initialize services
 	s3Service, err := services.NewS3Service()
+	var documentStore service.DocumentStore // stays nil without storage, so uploads fail cleanly
+	if err != nil {
+		log.Printf("File storage unavailable: %v", err)
+	} else {
+		documentStore = s3Service
+	}
+	credentialService := service.NewCredentialService(repository.NewCredentialRepository(db), documentStore)
 	authService := service.NewAuthService(workerRepo, otpRepo, organizationUser, orgRepo)
 	notificationService := service.NewTwilioNotificationService()
 
@@ -85,6 +92,7 @@ func main() {
 	jobHandler := handlers.NewJobHandler(jobService)
 	customerHandler := handlers.NewCustomerHandler(customerService)
 	technicianHandler := handlers.NewWorkerHandler(workerService)
+	technicianHandler.Credentials = credentialService
 	filesHandler := handlers.NewFileHandler(fileRepo, jobRepo, s3Service)
 	healthHandler := handlers.NewHealthHandler(db)
 
@@ -112,6 +120,7 @@ func main() {
 		serviceRequestHandler,
 		paymentHandler,
 		billingHandler,
+		handlers.NewCredentialHandler(credentialService),
 	)
 
 	// Setup routes

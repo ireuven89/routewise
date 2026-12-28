@@ -45,6 +45,17 @@ describe('RequestTrackingScreen', () => {
     expect(screen.getByText('₪100')).toBeTruthy();
   });
 
+  it('shows the badge only on offers from verified providers', async () => {
+    const [bid] = openRequestWithBid.bids;
+    publicApi.getRequest.mockResolvedValue({
+      ...openRequestWithBid,
+      bids: [{ ...bid, organization_badge: 'licensed' }, { ...bid, id: 2, organization_name: 'Plain' }],
+    });
+    renderScreen();
+
+    expect(await screen.findAllByText(/Licensed electrician/)).toHaveLength(1);
+  });
+
   it('shows an award button only for a submitted bid on an open request', async () => {
     publicApi.getRequest.mockResolvedValue(openRequestWithBid);
     renderScreen();

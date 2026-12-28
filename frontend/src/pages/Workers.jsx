@@ -1,12 +1,13 @@
 import { useState, useEffect, useCallback } from 'react';
 import { FaHardHat } from 'react-icons/fa';
 import { FiHome, FiMail, FiPlus, FiSearch } from 'react-icons/fi';
-import { workersAPI } from '../api/client';
+import { credentialsAPI, workersAPI } from '../api/client';
 import Layout from '../components/Layout';
 import { ListSkeleton } from '../components/Skeleton';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import WorkerModal from '../components/WorkerModal';
+import WorkerCredentials from '../components/WorkerCredentials';
 import { industryLabels } from '../utils/industry';
 import { Avatar, Badge, Button, Card, EmptyState, ErrorState, Menu, PageHeader, Phone, SearchInput, useFeedback } from '../components/ui';
 
@@ -17,6 +18,7 @@ const Workers = () => {
     const labels = industryLabels(t, organization?.industry);
 
     const [workers, setWorkers] = useState([]);
+    const [credentials, setCredentials] = useState(null); // null until loaded
     const [loading, setLoading] = useState(true);
     const [failed, setFailed] = useState(false);
     const [showModal, setShowModal] = useState(false);
@@ -40,6 +42,21 @@ const Workers = () => {
     useEffect(() => {
         loadWorkers();
     }, [loadWorkers]);
+
+    // Documents are an extra on this page: if they fail to load, the technicians still show.
+    const loadCredentials = useCallback(async () => {
+        try {
+            const response = await credentialsAPI.getAll();
+            setCredentials(response.data.credentials || []);
+        } catch (error) {
+            console.error('Failed to load documents:', error);
+            setCredentials(null);
+        }
+    }, []);
+
+    useEffect(() => {
+        loadCredentials();
+    }, [loadCredentials]);
 
     const handleCreate = async (workerData) => {
         try {
@@ -110,7 +127,7 @@ const Workers = () => {
             <Card padded={false}>
                 <ul className="divide-y divide-gray-100">
                     {filteredWorkers.map((worker) => (
-                        <li key={worker.id} className="flex items-start gap-3 sm:gap-4 px-4 sm:px-6 py-4">
+                        <li key={worker.id} className="flex flex-wrap items-start gap-x-3 sm:gap-x-4 px-4 sm:px-6 py-4">
                             <Avatar name={worker.name} muted={!worker.is_active} className="hidden sm:flex" />
                             <div className="flex-1 min-w-0">
                                 <div className="flex flex-wrap items-center gap-2">
@@ -137,6 +154,10 @@ const Workers = () => {
                                 <Button size="sm" variant="ghost" onClick={() => setEditingWorker(worker)}>{t('jobs.edit')}</Button>
                                 <Menu label={t('common.moreActions')} items={[{ label: t('jobs.delete'), onClick: () => handleDelete(worker), danger: true }]} />
                             </div>
+                            {credentials && (
+                                <WorkerCredentials worker={worker} defaultTrade={organization?.industry} onChanged={loadCredentials}
+                                    credentials={credentials.filter((c) => c.worker_id === worker.id)} />
+                            )}
                         </li>
                     ))}
                 </ul>
