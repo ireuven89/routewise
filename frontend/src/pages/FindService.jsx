@@ -2,8 +2,10 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FiCheckCircle, FiCrosshair, FiDroplet, FiMapPin, FiPhone, FiSearch, FiSend, FiWind, FiZap } from 'react-icons/fi';
 import { providersAPI, publicConfigAPI, serviceRequestsAPI } from '../api/client';
+import { loadCities, otherCityInAddress, withCity } from '../utils/cities';
 import useSubmitKey from '../hooks/useSubmitKey';
 import { useLanguage } from '../context/LanguageContext';
+import CityPicker from '../components/CityPicker';
 import GooglePlacesAutocomplete from '../components/GooglePlacesAutocomplete';
 import ProviderBadge from '../components/ProviderBadge';
 import PublicHeader from '../components/PublicHeader';
@@ -130,10 +132,17 @@ const SERVICE_TYPES = [
     { value: 'electrical', icon: FiZap, labelKey: 'findService.electrical' },
 ];
 
-// Without address autocomplete: the address is typed, and the browser's location tells us
-// which providers are nearby.
-const ManualAddress = ({ t, address, located, onAddress, onLocated }) => {
+// Without address autocomplete: the address is typed, and the city (or the browser's location,
+// which people often block) tells us which providers are nearby.
+const ManualAddress = ({ t, language, address, location, onAddress, onLocated }) => {
     const [state, setState] = useState(null); // null | 'locating' | 'failed'
+    const [cities, setCities] = useState([]);
+    useEffect(() => {
+        let live = true;
+        loadCities().then((list) => { if (live) setCities(list); }, (error) => console.error('Failed to load towns:', error));
+        return () => { live = false; };
+    }, []);
+    const otherCity = otherCityInAddress(cities, address, location?.city);
 
     const locate = () => {
         if (!navigator.geolocation) {
@@ -157,7 +166,16 @@ const ManualAddress = ({ t, address, located, onAddress, onLocated }) => {
                 <Input value={address} onChange={(e) => onAddress(e.target.value)} autoComplete="street-address"
                     placeholder={t('findService.addressPlaceholder')} />
             </Field>
-            {located ? (
+            <Field label={t('findService.city')}>
+                <CityPicker cities={cities} value={location?.city || null} onChange={(city) => {
+                    setState(null);
+                    onLocated(city && { latitude: city.latitude, longitude: city.longitude, city });
+                }} />
+            </Field>
+            {otherCity && (
+                <Alert tone="warning">{t('findService.otherCity', { typed: otherCity[language], chosen: location.city[language] })}</Alert>
+            )}
+            {location?.city ? null : location ? (
                 <p role="status" className="flex items-center gap-1.5 min-h-[2.75rem] sm:min-h-[2.5rem] text-sm font-medium text-success-700">
                     <FiCheckCircle className="w-4 h-4" aria-hidden="true" />{t('findService.located')}
                 </p>
@@ -273,7 +291,7 @@ const FindService = () => {
 
                     <div className="grid sm:grid-cols-2 gap-5 sm:gap-4 items-start">
                         {maps.state === 'off' ? (
-                            <ManualAddress t={t} address={address} located={!!location} onAddress={setAddress} onLocated={setLocation} />
+                            <ManualAddress t={t} language={language} address={address} location={location} onAddress={setAddress} onLocated={setLocation} />
                         ) : (
                             <div>
                                 <span className="block text-sm font-medium text-gray-700 mb-1.5">{t('findService.yourAddress')}</span>
@@ -351,7 +369,7 @@ const FindService = () => {
                     description={description}
                     requestedTime={requestedTime}
                     location={location}
-                    address={address.trim()}
+                    address={withCity(address, location?.city, language)}
                     t={t}
                     onClose={() => setShowPostJob(false)}
                 />

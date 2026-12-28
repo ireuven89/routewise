@@ -244,6 +244,28 @@ describe('FindService — Post Job flow', () => {
         Object.defineProperty(navigator, 'geolocation', { configurable: true, value: original });
     });
 
+    it('posts with a chosen city when maps are off and the browser gives no location', async () => {
+        publicConfigAPI.getGoogleMaps.mockResolvedValue({ data: { enabled: false } });
+        serviceRequestsAPI.create.mockResolvedValue({ data: { access_token: 'abc-token-123' } });
+        renderFindService();
+
+        await userEvent.click(screen.getByRole('button', { name: 'HVAC / A/C' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Use my location' })); // not supported here
+        expect(await screen.findByText(/Choose your city from the list/)).toBeInTheDocument();
+        await userEvent.type(screen.getByLabelText('Your address'), 'Herzl 5');
+        await userEvent.type(screen.getByRole('combobox', { name: 'City or town' }), 'haif');
+        await userEvent.click(await screen.findByRole('option', { name: 'Haifa' }));
+        expect(screen.queryByText(/Choose your city from the list/)).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: /Post Job/ }));
+        await userEvent.type(screen.getByPlaceholderText('John Smith'), 'Jane');
+        await userEvent.type(screen.getByPlaceholderText('050-123-4567'), '0501234567');
+        await userEvent.click(screen.getByRole('button', { name: 'Send Request' }));
+        await waitFor(() => expect(serviceRequestsAPI.create).toHaveBeenCalledWith(
+            expect.objectContaining({ address: 'Herzl 5, Haifa', latitude: expect.closeTo(32.8, 1), longitude: expect.closeTo(35, 1) })
+        ));
+    });
+
     it('resends a failed request with the same key, and an edited one with a new key', async () => {
         serviceRequestsAPI.create.mockRejectedValue(new Error('reply lost'));
         renderFindService();

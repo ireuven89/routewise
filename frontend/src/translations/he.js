@@ -387,6 +387,10 @@ const he = {
 
     // ─── Find Service (customer discovery) ──────────────────────────────────
     findService: {
+        city: 'עיר או יישוב',
+        cityPlaceholder: 'התחילו להקליד את שם היישוב',
+        cityNotFound: 'לא מצאנו יישוב בשם הזה. נסו כתיב אחר או יישוב סמוך.',
+        otherCity: 'בכתובת כתוב {{typed}}, אבל בחרתם {{chosen}}. הבקשה תישלח לספקים באזור {{chosen}}.',
         title: 'מוצאים בעל מקצוע באזור שלכם',
         subtitle: 'מתארים את הבעיה פעם אחת ומקבלים הצעות מספקים באזור',
         yourAddress: 'הכתובת שלכם',
@@ -428,9 +432,9 @@ const he = {
         phoneHint: 'יימסר רק לספק שתבחרו',
         useMyLocation: 'שימוש במיקום שלי',
         located: 'המיקום נמצא',
-        locationFailed: 'לא הצלחנו לקבל את המיקום. אשרו גישה למיקום בדפדפן ונסו שוב.',
+        locationFailed: 'לא הצלחנו לאתר את המיקום. אפשר לבחור עיר מהרשימה.',
         missingService: 'בחרו סוג שירות כדי להמשיך',
-        missingAddress: 'הוסיפו כתובת ומיקום כדי להמשיך',
+        missingAddress: 'הוסיפו כתובת ועיר כדי להמשיך',
         searchError: 'לא הצלחנו לטעון את הספקים. נסו שוב.',
         resultsFoundOne: 'נמצא ספק אחד',
     },

@@ -386,6 +386,10 @@ const en = {
 
     // ─── Find Service (customer discovery) ──────────────────────────────────
     findService: {
+        city: 'City or town',
+        cityPlaceholder: 'Start typing your town',
+        cityNotFound: 'No town by that name. Try another spelling or a nearby town.',
+        otherCity: 'The address says {{typed}}, but you chose {{chosen}}. Your request goes to providers near {{chosen}}.',
         title: 'Find a professional near you',
         subtitle: 'Describe the problem once and get offers from nearby providers',
         yourAddress: 'Your address',
@@ -427,9 +431,9 @@ const en = {
         phoneHint: 'Shared only with the provider you choose',
         useMyLocation: 'Use my location',
         located: 'Location found',
-        locationFailed: 'We couldn\'t get your location. Allow location access in the browser and try again.',
+        locationFailed: 'Could not get your location. Choose your city from the list instead.',
         missingService: 'Choose a service to continue',
-        missingAddress: 'Add your address and location to continue',
+        missingAddress: 'Add your address and city to continue',
         searchError: 'We couldn\'t load providers. Please try again.',
         resultsFoundOne: '1 provider found',
     },
