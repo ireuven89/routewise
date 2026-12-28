@@ -485,6 +485,17 @@ const en = {
         checkArea: 'Check my service area',
         wantedFor: 'Preferred time:',
         openJobs: 'Open in jobs',
+        wonTitleOne: 'You won a job!',
+        wonTitle: 'You won {{count}} jobs!',
+        wonHint: 'The customer chose you and is waiting to hear from you. The job is already in your schedule.',
+        wonCount: '{{count}} new won',
+        openJob: 'Open job',
+        gotIt: 'Got it',
+        seenError: 'Could not save. Please try again.',
+        resultsTitle: 'Results',
+        resultsHint: 'Offers customers decided on in the last 30 days',
+        won: 'Won',
+        notChosen: 'Not chosen',
     },
 
     // ─── Licences, certificates, insurance ──────────────────────────────────

@@ -48,13 +48,13 @@ func (r *ServiceRequestRepository) Create(ctx context.Context, sr *models.Servic
 	query := `
 		INSERT INTO service_requests
 			(access_token, service_type, description, customer_name, customer_phone,
-			 latitude, longitude, address, preferred_time, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, NOW(), NOW())
+			 latitude, longitude, address, preferred_time, status, language, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())
 		RETURNING id, created_at, updated_at
 	`
 	return r.db.QueryRowContext(ctx, query,
 		sr.AccessToken, sr.ServiceType, sr.Description, sr.CustomerName, sr.CustomerPhone,
-		sr.Latitude, sr.Longitude, sr.Address, sr.PreferredTime, sr.Status,
+		sr.Latitude, sr.Longitude, sr.Address, sr.PreferredTime, sr.Status, sr.Language,
 	).Scan(&sr.ID, &sr.CreatedAt, &sr.UpdatedAt)
 }
 
@@ -62,7 +62,7 @@ func (r *ServiceRequestRepository) FindByToken(ctx context.Context, token string
 	query := `
 		SELECT id, access_token, service_type, description, customer_name, customer_phone,
 		       latitude, longitude, address, preferred_time, status, awarded_bid_id,
-		       created_at, updated_at
+		       created_at, updated_at, language
 		FROM service_requests
 		WHERE access_token = $1
 	`
@@ -73,7 +73,7 @@ func (r *ServiceRequestRepository) FindByID(ctx context.Context, id uint) (*mode
 	query := `
 		SELECT id, access_token, service_type, description, customer_name, customer_phone,
 		       latitude, longitude, address, preferred_time, status, awarded_bid_id,
-		       created_at, updated_at
+		       created_at, updated_at, language
 		FROM service_requests
 		WHERE id = $1
 	`
@@ -88,7 +88,7 @@ func (r *ServiceRequestRepository) scanServiceRequest(row *sql.Row) (*models.Ser
 	err := row.Scan(
 		&sr.ID, &sr.AccessToken, &sr.ServiceType, &sr.Description, &sr.CustomerName, &sr.CustomerPhone,
 		&sr.Latitude, &sr.Longitude, &sr.Address, &preferredTime, &sr.Status, &awardedBidID,
-		&sr.CreatedAt, &sr.UpdatedAt,
+		&sr.CreatedAt, &sr.UpdatedAt, &sr.Language,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, ErrServiceRequestNotFound
@@ -232,6 +232,66 @@ func (r *ServiceRequestRepository) FindOpenRequestsForOrg(ctx context.Context, o
 		}
 	}
 	return requests, bids, rows.Err()
+}
+
+// ListResultsForOrg returns orgID's decided bids: unacknowledged wins first (however old), then
+// the last 30 days, newest first. The customer's details leave the database only for wins.
+func (r *ServiceRequestRepository) ListResultsForOrg(ctx context.Context, orgID uint) ([]*models.LeadResult, error) {
+	rows, err := r.db.QueryContext(ctx, `
+		SELECT sr.id, sr.service_type, COALESCE(sr.description, ''), COALESCE(sr.address, ''), sr.preferred_time,
+		       b.status = 'awarded', b.price, b.status <> 'awarded' OR b.result_seen_at IS NOT NULL AS seen, b.updated_at,
+		       CASE WHEN b.status = 'awarded' THEN sr.customer_name ELSE '' END,
+		       CASE WHEN b.status = 'awarded' THEN sr.customer_phone ELSE '' END,
+		       CASE WHEN b.status = 'awarded' THEN sr.job_id END
+		FROM service_request_bids b
+		JOIN service_requests sr ON sr.id = b.service_request_id
+		WHERE b.organization_id = $1
+		  AND b.status IN ('awarded', 'rejected')
+		  AND ((b.status = 'awarded' AND b.result_seen_at IS NULL) OR b.updated_at > NOW() - INTERVAL '30 days')
+		ORDER BY seen, b.updated_at DESC, b.id DESC
+		LIMIT 50`, orgID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	results := []*models.LeadResult{}
+	for rows.Next() {
+		l := &models.LeadResult{}
+		var preferredTime sql.NullTime
+		var jobID sql.NullInt64
+		if err := rows.Scan(
+			&l.RequestID, &l.ServiceType, &l.Description, &l.Address, &preferredTime,
+			&l.Won, &l.Price, &l.Seen, &l.DecidedAt, &l.CustomerName, &l.CustomerPhone, &jobID,
+		); err != nil {
+			return nil, err
+		}
+		if preferredTime.Valid {
+			l.PreferredTime = &preferredTime.Time
+		}
+		if jobID.Valid {
+			id := uint(jobID.Int64)
+			l.JobID = &id
+		}
+		results = append(results, l)
+	}
+	return results, rows.Err()
+}
+
+// AcknowledgeWin records that orgID saw it won the request. Repeating it changes nothing.
+func (r *ServiceRequestRepository) AcknowledgeWin(ctx context.Context, orgID, requestID uint) error {
+	res, err := r.db.ExecContext(ctx, `
+		UPDATE service_request_bids SET result_seen_at = COALESCE(result_seen_at, NOW())
+		WHERE service_request_id = $1 AND organization_id = $2 AND status = 'awarded'`, requestID, orgID)
+	if err != nil {
+		return err
+	}
+	if n, err := res.RowsAffected(); err != nil {
+		return err
+	} else if n == 0 {
+		return ErrBidNotFound
+	}
+	return nil
 }
 
 // UpsertBid inserts a new bid, or updates the org's existing bid if it's still 'submitted'.

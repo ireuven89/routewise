@@ -167,6 +167,7 @@ describe('FindService — Post Job flow', () => {
                 longitude: 34.78,
                 address: '123 Main St',
                 preferred_time: null,
+                language: 'en',
             })
         );
 

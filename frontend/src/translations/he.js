@@ -486,6 +486,17 @@ const he = {
         checkArea: 'בדיקת אזור השירות',
         wantedFor: 'זמן מועדף:',
         openJobs: 'מעבר לעבודות',
+        wonTitleOne: 'זכיתם בעבודה!',
+        wonTitle: 'זכיתם ב-{{count}} עבודות!',
+        wonHint: 'הלקוח בחר בכם ומחכה שתיצרו קשר. העבודה כבר ביומן שלכם.',
+        wonCount: '{{count}} זכיות חדשות',
+        openJob: 'לעבודה',
+        gotIt: 'ראיתי',
+        seenError: 'לא הצלחנו לשמור. נסו שוב.',
+        resultsTitle: 'תוצאות',
+        resultsHint: 'הצעות שהלקוחות החליטו לגביהן ב-30 הימים האחרונים',
+        won: 'זכיתם',
+        notChosen: 'לא נבחרתם',
     },
 
     // ─── Licences, certificates, insurance ──────────────────────────────────

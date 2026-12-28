@@ -39,6 +39,29 @@ const (
 	NotificationStatusFailed  NotificationStatus = "failed"
 )
 
+// Languages a customer can use; texts to them follow it.
+const (
+	LanguageHebrew  = "he"
+	LanguageEnglish = "en"
+)
+
+// LeadResult is a decided lead as the bidding organization sees it. Customer details and the
+// job are only set when the organization won.
+type LeadResult struct {
+	RequestID     uint       `json:"request_id"`
+	ServiceType   string     `json:"service_type"`
+	Description   string     `json:"description"`
+	Address       string     `json:"address"`
+	PreferredTime *time.Time `json:"preferred_time,omitempty"`
+	Won           bool       `json:"won"`
+	Price         float64    `json:"price"`
+	Seen          bool       `json:"seen"`
+	DecidedAt     time.Time  `json:"decided_at"`
+	CustomerName  string     `json:"customer_name,omitempty"`
+	CustomerPhone string     `json:"customer_phone,omitempty"`
+	JobID         *uint      `json:"job_id,omitempty"`
+}
+
 // ServiceRequest is a customer's job post from the public /find-service broadcast bidding
 // flow. It is not tied to any one organization until a bid is awarded.
 type ServiceRequest struct {
@@ -52,6 +75,7 @@ type ServiceRequest struct {
 	Longitude     float64              `json:"longitude"`
 	Address       string               `json:"address"`
 	PreferredTime *time.Time           `json:"preferred_time,omitempty"`
+	Language      string               `json:"-"`
 	Status        ServiceRequestStatus `json:"status"`
 	AwardedBidID  *uint                `json:"awarded_bid_id,omitempty"`
 	CreatedAt     time.Time            `json:"created_at"`

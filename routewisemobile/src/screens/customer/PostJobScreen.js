@@ -15,7 +15,7 @@ import { colors } from '../../theme/colors';
 // customer's only handle on the request, so it's saved on the device for "My requests".
 const PostJobScreen = ({ navigation, route }) => {
   const { job } = route.params;
-  const { t } = useLanguage();
+  const { t, language } = useLanguage();
   const rtl = useRTL();
   const [name, setName] = useState('');
   const [countryCode, setCountryCode] = useState('+972');
@@ -42,6 +42,7 @@ const PostJobScreen = ({ navigation, route }) => {
         ...job,
         customer_name: name.trim(),
         customer_phone: formatPhone(countryCode, phoneNumber.trim()),
+        language, // for the texts we send them
       };
       if (!payload.preferred_time) delete payload.preferred_time;
 

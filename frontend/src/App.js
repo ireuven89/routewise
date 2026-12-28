@@ -1,5 +1,6 @@
 import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider } from './context/AuthContext';
+import { LeadResultsProvider } from './context/LeadResultsContext';
 import PrivateRoute from './components/PrivateRoute';
 import Login from './pages/Login';
 import Register from './pages/Register';
@@ -23,6 +24,7 @@ function App() {
             <LanguageProvider>
             <FeedbackProvider>
             <AuthProvider>
+            <LeadResultsProvider>
                 <Routes>
                     <Route path="/login" element={<Login />} />
                     <Route path="/register" element={<Register />} />
@@ -110,6 +112,7 @@ function App() {
                     {/* A mistyped or old link lands on the dashboard instead of a blank page. */}
                     <Route path="*" element={<Navigate to="/dashboard" replace />} />
                 </Routes>
+            </LeadResultsProvider>
             </AuthProvider>
             </FeedbackProvider>
             </LanguageProvider>

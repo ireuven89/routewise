@@ -11,6 +11,7 @@ import { industryLabels } from '../utils/industry';
 import Layout from '../components/Layout';
 import { ListSkeleton } from '../components/Skeleton';
 import { useLanguage } from '../context/LanguageContext';
+import { useOnNewWin } from '../context/LeadResultsContext';
 import { useAuth } from '../context/AuthContext';
 import JobModal from '../components/JobModal';
 import { Badge, Button, Card, EmptyState, ErrorState, Menu, PageHeader, Phone, SearchInput, StatusChip, useFeedback } from '../components/ui';
@@ -112,6 +113,8 @@ const Jobs = () => {
             setLoading(false);
         }
     };
+
+    useOnNewWin(loadData);
 
     const retry = () => {
         setLoading(true);
