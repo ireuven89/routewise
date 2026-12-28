@@ -8,6 +8,7 @@ import { colors, theme } from '../../theme/colors';
 import { useLanguage, useRTL } from '../../i18n/LanguageContext';
 import { notify } from '../../utils/confirm';
 import { isOpenOffer } from '../../utils/assignment';
+import { navigationTarget } from '../../utils/navigation';
 
 const ProjectDetailScreen = ({ navigation, route }) => {
   const { jobId } = route.params;
@@ -73,48 +74,17 @@ const ProjectDetailScreen = ({ navigation, route }) => {
       return;
     }
 
-    // Try to use coordinates first (more accurate)
-    if (customer.latitude && customer.longitude) {
-      const url = Platform.select({
-        ios: `maps:0,0?q=${customer.latitude},${customer.longitude}`,
-        android: `geo:0,0?q=${customer.latitude},${customer.longitude}`,
-      });
-
-      try {
-        const supported = await Linking.canOpenURL(url);
-        if (supported) {
-          await Linking.openURL(url);
-        } else {
-          // Fallback to web URL
-          const webUrl = `https://www.google.com/maps/search/?api=1&query=${customer.latitude},${customer.longitude}`;
-          await Linking.openURL(webUrl);
-        }
-      } catch (err) {
-        console.error('Failed to open maps:', err);
-        Alert.alert(t('common.error'), t('projectDetail.mapsFailed'));
-      }
-    } else if (customer.address) {
-      // Fallback to address if coordinates not available
-      const encodedAddress = encodeURIComponent(customer.address);
-      const url = Platform.select({
-        ios: `maps:0,0?q=${encodedAddress}`,
-        android: `geo:0,0?q=${encodedAddress}`,
-      });
-
-      try {
-        const supported = await Linking.canOpenURL(url);
-        if (supported) {
-          await Linking.openURL(url);
-        } else {
-          const webUrl = `https://www.google.com/maps/search/?api=1&query=${encodedAddress}`;
-          await Linking.openURL(webUrl);
-        }
-      } catch (err) {
-        console.error('Failed to open maps:', err);
-        Alert.alert(t('common.error'), t('projectDetail.mapsFailed'));
-      }
-    } else {
+    const target = navigationTarget(customer);
+    if (!target) {
       Alert.alert(t('common.error'), t('projectDetail.noLocation'));
+      return;
+    }
+    const url = Platform.select(target);
+    try {
+      await Linking.openURL(url && await Linking.canOpenURL(url) ? url : target.web);
+    } catch (err) {
+      console.error('Failed to open maps:', err);
+      Alert.alert(t('common.error'), t('projectDetail.mapsFailed'));
     }
   };
 
