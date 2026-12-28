@@ -38,6 +38,8 @@ type fakeFeeStatementStore struct {
 	findCalls     []findCall
 	markCalls     []markStatementCall
 	unpaidFilters []repository.UnpaidJobFilters
+
+	co checkoutFake // "Pay now" checkouts, see fee_checkout_test.go
 }
 
 type issueCall struct {
