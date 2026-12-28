@@ -1,4 +1,4 @@
-import { render, screen, waitFor, within } from '@testing-library/react';
+import { render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter } from 'react-router-dom';
 import '@testing-library/jest-dom';
@@ -62,10 +62,10 @@ describe('Leads page', () => {
 
         renderLeads();
 
-        expect(screen.getByText('...')).toBeInTheDocument();
+        expect(screen.getByText('Loading...')).toBeInTheDocument();
 
         resolvePromise({ data: { leads: [] } });
-        await waitFor(() => expect(screen.queryByText('...')).not.toBeInTheDocument());
+        await waitFor(() => expect(screen.queryByText('Loading...')).not.toBeInTheDocument());
     });
 
     it('shows the empty state when there are no open leads', async () => {
@@ -77,18 +77,17 @@ describe('Leads page', () => {
     });
 
     it('renders lead details without exposing customer name/phone', async () => {
-        leadsAPI.getAll.mockResolvedValue({ data: { leads: [makeLead()] } });
+        leadsAPI.getAll.mockResolvedValue({ data: { leads: [makeLead({ request: { customer_name: 'Dana Private', customer_phone: '0509998877' } })] } });
 
         renderLeads();
 
         expect(await screen.findByText('AC not cooling')).toBeInTheDocument();
-        expect(screen.getByText('hvac')).toBeInTheDocument();
+        expect(screen.getByText('Air conditioning')).toBeInTheDocument();
         expect(screen.getByText('123 Main St')).toBeInTheDocument();
-        // The /leads response no longer includes customer_name/customer_phone —
-        // confirm none of that text leaks into the rendered lead card (scoped to
-        // <main> to exclude the Navbar's unrelated "Customers" nav link).
-        const main = screen.getByRole('main');
-        expect(within(main).queryByText(/customer/i)).not.toBeInTheDocument();
+        // The API leaves the customer's details out of leads; even if they came back by
+        // mistake, the card must not show them.
+        expect(screen.queryByText(/Dana Private/)).not.toBeInTheDocument();
+        expect(screen.queryByText(/0509998877|050-999-8877/)).not.toBeInTheDocument();
     });
 
     it('renders a card per lead when multiple leads are open', async () => {
@@ -98,8 +97,8 @@ describe('Leads page', () => {
 
         renderLeads();
 
-        expect(await screen.findByText('hvac')).toBeInTheDocument();
-        expect(screen.getByText('plumbing')).toBeInTheDocument();
+        expect(await screen.findByText('Air conditioning')).toBeInTheDocument();
+        expect(screen.getByText('Plumbing')).toBeInTheDocument();
     });
 
     it('disables the submit-bid button until a price is entered', async () => {
@@ -118,9 +117,9 @@ describe('Leads page', () => {
 
         await screen.findByText('AC not cooling');
 
-        await userEvent.type(screen.getByPlaceholderText('Your Price (₪)'), '250');
-        await userEvent.type(screen.getByPlaceholderText('ETA (minutes)'), '45');
-        await userEvent.type(screen.getByPlaceholderText('Message to customer'), 'Can be there this afternoon');
+        await userEvent.type(screen.getByLabelText('Your Price (₪)'), '250');
+        await userEvent.type(screen.getByLabelText('Arrival time (minutes)'), '45');
+        await userEvent.type(screen.getByLabelText('Message to customer'), 'Can be there this afternoon');
 
         const submitBtn = screen.getByRole('button', { name: 'Submit Bid' });
         expect(submitBtn).not.toBeDisabled();
@@ -144,7 +143,7 @@ describe('Leads page', () => {
         renderLeads();
         await screen.findByText('AC not cooling');
 
-        await userEvent.type(screen.getByPlaceholderText('Your Price (₪)'), '99');
+        await userEvent.type(screen.getByLabelText('Your Price (₪)'), '99');
         await userEvent.click(screen.getByRole('button', { name: 'Submit Bid' }));
 
         await waitFor(() =>
@@ -163,7 +162,7 @@ describe('Leads page', () => {
         renderLeads();
         await screen.findByText('AC not cooling');
 
-        await userEvent.type(screen.getByPlaceholderText('Your Price (₪)'), '120');
+        await userEvent.type(screen.getByLabelText('Your Price (₪)'), '120');
         await userEvent.click(screen.getByRole('button', { name: 'Submit Bid' }));
 
         expect(await screen.findByText('Failed to submit bid. Please try again.')).toBeInTheDocument();
@@ -179,10 +178,10 @@ describe('Leads page', () => {
 
         renderLeads();
 
-        const priceInput = await screen.findByPlaceholderText('Your Price (₪)');
+        const priceInput = await screen.findByLabelText('Your Price (₪)');
         expect(priceInput).toHaveValue(180);
-        expect(screen.getByPlaceholderText('ETA (minutes)')).toHaveValue(30);
-        expect(screen.getByPlaceholderText('Message to customer')).toHaveValue('On my way');
+        expect(screen.getByLabelText('Arrival time (minutes)')).toHaveValue(30);
+        expect(screen.getByLabelText('Message to customer')).toHaveValue('On my way');
         expect(screen.getByRole('button', { name: 'Update Bid' })).toBeInTheDocument();
     });
 
@@ -196,7 +195,7 @@ describe('Leads page', () => {
 
         expect(await screen.findByText('You won this lead')).toBeInTheDocument();
         expect(screen.getByText('₪200')).toBeInTheDocument();
-        expect(screen.queryByPlaceholderText('Your Price (₪)')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Your Price (₪)')).not.toBeInTheDocument();
     });
 
     it('locks the bid form and shows "Awarded to another provider" when the bid was rejected', async () => {
@@ -208,7 +207,7 @@ describe('Leads page', () => {
         renderLeads();
 
         expect(await screen.findByText('Awarded to another provider')).toBeInTheDocument();
-        expect(screen.queryByPlaceholderText('Your Price (₪)')).not.toBeInTheDocument();
+        expect(screen.queryByLabelText('Your Price (₪)')).not.toBeInTheDocument();
     });
 
     it('does not render lead cards while still loading, even with stale state', async () => {
@@ -216,7 +215,7 @@ describe('Leads page', () => {
         renderLeads();
 
         // Immediately after render (before the promise resolves) the loading text is shown.
-        expect(screen.getByText('...')).toBeInTheDocument();
+        expect(screen.getByText('Loading...')).toBeInTheDocument();
         await waitFor(() => expect(screen.getByText('No open leads in your area right now.')).toBeInTheDocument());
     });
 });

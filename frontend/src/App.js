@@ -15,11 +15,13 @@ import PlatformAdmin from "./pages/PlatformAdmin";
 import OrganizationSettings from "./pages/OrganizationSettings";
 import './rtl.css';
 import {LanguageProvider} from "./context/LanguageContext";
+import { FeedbackProvider } from "./components/ui";
 
 function App() {
     return (
         <Router>
             <LanguageProvider>
+            <FeedbackProvider>
             <AuthProvider>
                 <Routes>
                     <Route path="/login" element={<Login />} />
@@ -34,7 +36,6 @@ function App() {
                         }
                     />
 
-                    {/* Placeholder routes - we'll build these next */}
                     <Route
                         path="/jobs"
                         element={
@@ -106,8 +107,11 @@ function App() {
                     <Route path="/find-service/requests/:token" element={<ServiceRequestTracking />} />
 
                     <Route path="/" element={<Navigate to="/dashboard" replace />} />
+                    {/* A mistyped or old link lands on the dashboard instead of a blank page. */}
+                    <Route path="*" element={<Navigate to="/dashboard" replace />} />
                 </Routes>
             </AuthProvider>
+            </FeedbackProvider>
             </LanguageProvider>
         </Router>
     );

@@ -1,122 +1,125 @@
 import { useEffect, useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
-import { FaGlobe } from 'react-icons/fa';
+import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom';
+import {
+    FiBriefcase, FiCreditCard, FiHome, FiInbox, FiLogOut, FiMenu, FiSettings, FiShield, FiTool, FiUsers,
+} from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { authAPI } from '../api/client';
+import { industryLabels } from '../utils/industry';
+import LanguageToggle from './LanguageToggle';
+import { Button, Modal } from './ui';
+import cx from './ui/cx';
 
-// RouteWise staff see an Admin link; /me says whether this user is one.
-const usePlatformAdmin = () => {
-    const [isAdmin, setIsAdmin] = useState(false);
-    useEffect(() => {
-        let live = true;
-        if (!localStorage.getItem('token') || typeof authAPI?.getCurrentUser !== 'function') return undefined;
-        Promise.resolve(authAPI.getCurrentUser())
-            .then((res) => live && setIsAdmin(!!res?.data?.is_platform_admin))
-            .catch(() => {});
-        return () => { live = false; };
-    }, []);
-    return isAdmin;
-};
+const FOCUS = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
 
+// Desktop: every section across the top. Below 1024px: the four most used sections in a tab
+// bar at the bottom of the screen, and everything else behind its Menu button.
 const Navbar = () => {
-    const { user, organization, logout } = useAuth();
-    const { t, language, toggleLanguage } = useLanguage();
+    const { user, organization, isPlatformAdmin, logout } = useAuth();
+    const { t } = useLanguage();
     const navigate = useNavigate();
-    const isPlatformAdmin = usePlatformAdmin();
+    const { pathname } = useLocation();
+    const [menuOpen, setMenuOpen] = useState(false);
+    const labels = industryLabels(t, organization?.industry);
+    const companyName = organization?.name || user?.company_name;
 
-    const industry = organization?.industry || 'hvac';
+    useEffect(() => { setMenuOpen(false); }, [pathname]);
 
     const handleLogout = () => {
         logout();
         navigate('/login');
     };
 
+    const sections = [
+        { to: '/dashboard', label: t('nav.dashboard'), icon: FiHome, tab: true },
+        { to: '/jobs', label: labels.jobs, icon: FiBriefcase, tab: true },
+        { to: '/customers', label: t('nav.customers'), icon: FiUsers, tab: true },
+        { to: '/technicians', label: labels.workers, icon: FiTool },
+        { to: '/leads', label: t('nav.leads'), icon: FiInbox, tab: true },
+        { to: '/payments', label: t('nav.payments'), icon: FiCreditCard },
+        { to: '/settings', label: t('nav.settings'), icon: FiSettings },
+        ...(isPlatformAdmin ? [{ to: '/admin', label: t('nav.admin'), icon: FiShield }] : []),
+    ];
+    const tabs = sections.filter((s) => s.tab);
+    const inMenu = !tabs.some((s) => pathname.startsWith(s.to));
+
     return (
-        <nav className="bg-white shadow-sm">
-            <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-                <div className="flex justify-between h-16">
-                    <div className="flex items-center gap-6">
-                        <div className="flex-shrink-0 flex items-center">
-                            <Link to="/dashboard" className="text-xl font-bold" style={{ color: '#1e3a5f' }}>
-                                RouteWise
-                            </Link>
-                        </div>
-                        <div className="hidden sm:flex sm:gap-8">
-                            <Link
-                                to="/dashboard"
-                                className="border-transparent text-gray-900 hover:border-gray-300 hover:text-gray-700 inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium"
-                            >
-                                {t('nav.dashboard')}
-                            </Link>
-                            <Link
-                                to="/jobs"
-                                className="border-transparent text-gray-900 hover:border-gray-300 hover:text-gray-700 inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium"
-                            >
-                                {t(`industry.${industry}.jobs`)}
-                            </Link>
-                            <Link
-                                to="/customers"
-                                className="border-transparent text-gray-900 hover:border-gray-300 hover:text-gray-700 inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium"
-                            >
-                                {t('nav.customers')}
-                            </Link>
-                            <Link
-                                to="/technicians"
-                                className="border-transparent text-gray-900 hover:border-gray-300 hover:text-gray-700 inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium"
-                            >
-                                {t(`industry.${industry}.workers`)}
-                            </Link>
-                            <Link
-                                to="/leads"
-                                className="border-transparent text-gray-900 hover:border-gray-300 hover:text-gray-700 inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium"
-                            >
-                                {t('nav.leads')}
-                            </Link>
-                            <Link
-                                to="/payments"
-                                className="border-transparent text-gray-900 hover:border-gray-300 hover:text-gray-700 inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium"
-                            >
-                                {t('nav.payments')}
-                            </Link>
-                            <Link
-                                to="/settings"
-                                className="border-transparent text-gray-900 hover:border-gray-300 hover:text-gray-700 inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium"
-                            >
-                                {t('nav.settings')}
-                            </Link>
-                            {isPlatformAdmin && (
-                                <Link
-                                    to="/admin"
-                                    className="border-transparent text-gray-900 hover:border-gray-300 hover:text-gray-700 inline-flex items-center px-1 pt-1 border-b-2 text-sm font-medium"
-                                >
-                                    {t('nav.admin')}
-                                </Link>
-                            )}
-                        </div>
-                    </div>
-                    <div className="flex items-center gap-4">
-                        {/* Language toggle */}
-                        <button
-                            onClick={toggleLanguage}
-                            className="flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-gray-700 transition-colors"
-                        >
-                            <FaGlobe className="w-3.5 h-3.5" />
-                            {language === 'he' ? 'English' : 'עברית'}
-                        </button>
+        <>
+            <header className="bg-white border-b border-gray-200 sticky top-0 z-30">
+                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 lg:h-16 flex items-center justify-between gap-4">
+                    <Link to="/dashboard" className={cx('text-xl font-bold text-brand rounded', FOCUS)}>RouteWise</Link>
 
-                        <span className="text-sm text-gray-700">{organization?.name || user?.company_name}</span>
+                    <nav className="hidden lg:flex self-stretch flex-1 gap-1" aria-label={t('nav.main')}>
+                        {sections.map(({ to, label }) => (
+                            <NavLink key={to} to={to} className={({ isActive }) => cx(
+                                'inline-flex items-center px-2.5 xl:px-3 border-b-2 -mb-px text-sm whitespace-nowrap transition-colors', FOCUS, 'focus-visible:ring-inset',
+                                isActive
+                                    ? 'border-brand text-brand font-semibold'
+                                    : 'border-transparent text-gray-600 font-medium hover:text-gray-900 hover:border-gray-300',
+                            )}>
+                                {label}
+                            </NavLink>
+                        ))}
+                    </nav>
 
-                        <button
-                            onClick={handleLogout}
-                            className="bg-white text-gray-700 hover:bg-gray-50 px-4 py-2 rounded-md text-sm font-medium border border-gray-300"
-                        >
+                    <div className="flex items-center gap-1 min-w-0">
+                        {companyName && (
+                            <span className="text-sm text-gray-600 truncate max-w-[11rem] lg:hidden xl:block xl:me-2" title={companyName}>
+                                {companyName}
+                            </span>
+                        )}
+                        <LanguageToggle className="hidden lg:inline-flex" />
+                        <Button variant="secondary" size="sm" className="hidden lg:inline-flex" onClick={handleLogout}>
                             {t('nav.logout')}
-                        </button>
+                        </Button>
                     </div>
                 </div>
-            </div>
-        </nav>
+            </header>
+
+            <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]"
+                aria-label={t('nav.quick')}>
+                <div className="max-w-lg mx-auto grid grid-cols-5">
+                    {tabs.map(({ to, label, icon: Icon }) => (
+                        <NavLink key={to} to={to} className={({ isActive }) => cx(
+                            'flex flex-col items-center justify-center gap-1 h-16 px-1 text-xs', FOCUS, 'focus-visible:ring-inset',
+                            isActive ? 'text-brand font-bold' : 'text-gray-600 font-medium',
+                        )}>
+                            <Icon className="w-5 h-5" aria-hidden="true" />
+                            <span className="truncate max-w-full">{label}</span>
+                        </NavLink>
+                    ))}
+                    <button type="button" onClick={() => setMenuOpen(true)} aria-haspopup="dialog"
+                        className={cx('flex flex-col items-center justify-center gap-1 h-16 px-1 text-xs', FOCUS, 'focus-visible:ring-inset',
+                            inMenu ? 'text-brand font-bold' : 'text-gray-600 font-medium')}>
+                        <FiMenu className="w-5 h-5" aria-hidden="true" />
+                        {t('nav.menu')}
+                    </button>
+                </div>
+            </nav>
+
+            {menuOpen && (
+                <Modal title={companyName || t('nav.menu')} size="sm" closeLabel={t('common.closeMenu')} onClose={() => setMenuOpen(false)}>
+                    <nav aria-label={t('nav.menu')} className="-mx-2">
+                        {sections.map(({ to, label, icon: Icon }) => (
+                            <NavLink key={to} to={to} className={({ isActive }) => cx(
+                                'flex items-center gap-3 h-12 px-3 rounded-xl text-base', FOCUS,
+                                isActive ? 'bg-brand-50 text-brand font-semibold' : 'text-gray-700 hover:bg-gray-50',
+                            )}>
+                                <Icon className="w-5 h-5" aria-hidden="true" />
+                                {label}
+                            </NavLink>
+                        ))}
+                    </nav>
+                    <div className="mt-3 pt-3 border-t border-gray-100 flex items-center justify-between">
+                        <LanguageToggle />
+                        <Button variant="ghost" onClick={handleLogout}>
+                            <FiLogOut className="w-4 h-4 rtl:-scale-x-100" aria-hidden="true" />
+                            {t('nav.logout')}
+                        </Button>
+                    </div>
+                </Modal>
+            )}
+        </>
     );
 };
 

@@ -45,6 +45,8 @@ beforeEach(() => {
     localStorage.clear();
     localStorage.setItem('language', 'en');
     jest.clearAllMocks();
+    window.confirm = jest.fn(() => true);
+    window.alert = jest.fn();
 });
 
 describe('ServiceRequestTracking page', () => {
@@ -146,7 +148,7 @@ describe('ServiceRequestTracking page', () => {
 
         expect(await screen.findByText('Provider selected')).toBeInTheDocument();
         expect(screen.getByText('You selected Winner Co for this job.')).toBeInTheDocument();
-        expect(screen.getByText('You won this lead')).toBeInTheDocument();
+        expect(screen.getByText('You chose this provider')).toBeInTheDocument();
     });
 
     it('shows a rejected badge for a losing bid', async () => {
@@ -163,12 +165,10 @@ describe('ServiceRequestTracking page', () => {
         renderTracking();
 
         expect(await screen.findByText('Runner Up Co')).toBeInTheDocument();
-        expect(screen.getByText('Awarded to another provider')).toBeInTheDocument();
+        expect(screen.getByText('Not chosen')).toBeInTheDocument();
     });
 
-    it('does not call awardBid when clicking a submitted bid on a non-open (awarded) request', async () => {
-        // Edge case: request already awarded but a stray bid is still "submitted"
-        // (its award button renders, but onAward is a no-op per component logic).
+    it('does not offer to choose a stray submitted bid on a non-open (awarded) request', async () => {
         serviceRequestsAPI.getByToken.mockResolvedValue({
             data: {
                 request: makeRequest({ status: 'awarded' }),
@@ -181,10 +181,42 @@ describe('ServiceRequestTracking page', () => {
 
         renderTracking();
 
-        const awardBtn = await screen.findByRole('button', { name: 'Choose this provider' });
-        await userEvent.click(awardBtn);
+        expect(await screen.findByText('Straggler Co')).toBeInTheDocument();
+        expect(screen.queryByRole('button', { name: 'Choose this provider' })).not.toBeInTheDocument();
+    });
 
+    it('does not award when the customer backs out of the confirmation', async () => {
+        window.confirm.mockReturnValue(false);
+        serviceRequestsAPI.getByToken.mockResolvedValue({ data: { request: makeRequest(), bids: [makeBid()] } });
+        renderTracking();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Choose this provider' }));
+
+        expect(window.confirm).toHaveBeenCalledTimes(1);
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Choose this provider' })).not.toBeDisabled());
         expect(serviceRequestsAPI.awardBid).not.toHaveBeenCalled();
+    });
+
+    it('says so when choosing a provider fails', async () => {
+        serviceRequestsAPI.getByToken.mockResolvedValue({ data: { request: makeRequest(), bids: [makeBid()] } });
+        serviceRequestsAPI.awardBid.mockRejectedValue(new Error('network'));
+        renderTracking();
+
+        await userEvent.click(await screen.findByRole('button', { name: 'Choose this provider' }));
+
+        await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Could not choose this provider. Please try again.'));
+    });
+
+    it('keeps the offers on screen when a refresh fails', async () => {
+        serviceRequestsAPI.getByToken
+            .mockResolvedValueOnce({ data: { request: makeRequest(), bids: [makeBid()] } })
+            .mockRejectedValueOnce(new Error('offline'));
+        renderTracking();
+
+        await userEvent.click(await screen.findByRole('button', { name: /Refresh/ }));
+
+        await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Could not refresh. Check your connection.'));
+        expect(screen.getByText('Cool Air Co')).toBeInTheDocument();
     });
 
     it('refreshes the request when the Refresh button is clicked', async () => {

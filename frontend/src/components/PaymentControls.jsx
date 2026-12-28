@@ -1,14 +1,15 @@
 import { useState } from 'react';
 import { paymentsAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
+import { Badge, Button, useFeedback } from './ui';
 import { formatAgorot, shekelsToAgorot, PAYMENT_METHODS } from '../utils/money';
 
-const STATUS_STYLES = {
-    pending: 'bg-amber-50 text-amber-700',
-    paid: 'bg-emerald-50 text-emerald-700',
-    refunded: 'bg-gray-100 text-gray-600',
-    cancelled: 'bg-gray-100 text-gray-500',
-    failed: 'bg-red-50 text-red-700',
+const STATUS_TONES = {
+    pending: 'warning',
+    paid: 'success',
+    refunded: 'gray',
+    cancelled: 'gray',
+    failed: 'danger',
 };
 
 // Error messages the API sends that deserve their own translation.
@@ -30,13 +31,10 @@ export const PaymentStatusBadge = ({ payment }) => {
         ? t('payments.status.partiallyRefunded', { amount })
         : t(`payments.status.${payment.status}`, { amount });
     return (
-        <span
-            data-testid={`payment-status-${payment.id}`}
-            className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${STATUS_STYLES[payment.status] || ''}`}
-        >
+        <Badge data-testid={`payment-status-${payment.id}`} tone={STATUS_TONES[payment.status]}>
             {label}
             {payment.method && payment.status !== 'pending' ? ` · ${t(`payments.methods.${payment.method}`)}` : ''}
-        </span>
+        </Badge>
     );
 };
 
@@ -44,6 +42,7 @@ export const PaymentStatusBadge = ({ payment }) => {
 // money itself, so RouteWise's fee on it is billed later (shown as "fee owed").
 export const MarkPaidControl = ({ payment, onChanged }) => {
     const { t } = useLanguage();
+    const { notify } = useFeedback();
     const [open, setOpen] = useState(false);
     const [method, setMethod] = useState('bit');
     const [busy, setBusy] = useState(false);
@@ -55,7 +54,7 @@ export const MarkPaidControl = ({ payment, onChanged }) => {
             setOpen(false);
             await onChanged?.();
         } catch (error) {
-            alert(paymentErrorMessage(error, t));
+            notify.error(paymentErrorMessage(error, t));
         } finally {
             setBusy(false);
         }
@@ -63,36 +62,29 @@ export const MarkPaidControl = ({ payment, onChanged }) => {
 
     if (!open) {
         return (
-            <button
-                onClick={() => setOpen(true)}
-                className="text-xs bg-emerald-500 hover:bg-emerald-600 text-white px-3 py-1 rounded-lg font-semibold transition-colors"
-            >
+            <Button size="sm" variant="success" onClick={() => setOpen(true)}>
                 {t('payments.markPaid')}
-            </button>
+            </Button>
         );
     }
     return (
-        <span className="inline-flex items-center gap-1">
+        <span className="inline-flex flex-wrap items-center gap-2">
             <select
                 aria-label={t('payments.method')}
                 value={method}
                 onChange={(e) => setMethod(e.target.value)}
-                className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white"
+                className="h-11 sm:h-9 text-base sm:text-sm border border-gray-300 rounded-lg px-2 bg-white focus:outline-none focus:ring-2 focus:ring-brand-500/40"
             >
                 {PAYMENT_METHODS.map((m) => (
                     <option key={m} value={m}>{t(`payments.methods.${m}`)}</option>
                 ))}
             </select>
-            <button
-                onClick={submit}
-                disabled={busy}
-                className="text-xs bg-emerald-500 hover:bg-emerald-600 text-white px-3 py-1 rounded-lg font-semibold disabled:opacity-50"
-            >
+            <Button size="sm" variant="success" onClick={submit} loading={busy}>
                 {t('payments.confirmPaid')}
-            </button>
-            <button onClick={() => setOpen(false)} className="text-xs text-gray-500 hover:text-gray-700">
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setOpen(false)}>
                 {t('payments.cancelAction')}
-            </button>
+            </Button>
         </span>
     );
 };
@@ -101,6 +93,7 @@ export const MarkPaidControl = ({ payment, onChanged }) => {
 // then the payment's status and the next action.
 export const JobPaymentControl = ({ job, payment, onChanged }) => {
     const { t } = useLanguage();
+    const { notify, prompt } = useFeedback();
     const [busy, setBusy] = useState(false);
 
     const live = payment && (payment.status === 'pending' || payment.status === 'paid');
@@ -117,7 +110,7 @@ export const JobPaymentControl = ({ job, payment, onChanged }) => {
     const request = async () => {
         let amount;
         if (!job.price) {
-            amount = shekelsToAgorot(window.prompt(t('payments.amountPrompt')));
+            amount = shekelsToAgorot(await prompt(t('payments.amountPrompt'), undefined, { inputMode: 'decimal', confirmLabel: t('payments.request') }));
             if (!amount) return;
         }
         setBusy(true);
@@ -125,19 +118,15 @@ export const JobPaymentControl = ({ job, payment, onChanged }) => {
             await paymentsAPI.requestForJob(job.id, amount);
             await onChanged?.();
         } catch (error) {
-            alert(paymentErrorMessage(error, t));
+            notify.error(paymentErrorMessage(error, t));
         } finally {
             setBusy(false);
         }
     };
 
     return (
-        <button
-            onClick={request}
-            disabled={busy}
-            className="text-xs bg-[#1e3a5f] hover:opacity-90 text-white px-3 py-1 rounded-lg font-semibold transition-opacity disabled:opacity-50"
-        >
+        <Button size="sm" onClick={request} loading={busy}>
             {t('payments.request')}
-        </button>
+        </Button>
     );
 };

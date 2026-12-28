@@ -3,6 +3,7 @@ import { MemoryRouter } from 'react-router-dom';
 import '@testing-library/jest-dom';
 
 import Navbar from './Navbar';
+import { AuthProvider } from '../context/AuthContext';
 import { LanguageProvider } from '../context/LanguageContext';
 import { authAPI } from '../api/client';
 
@@ -10,14 +11,12 @@ jest.mock('../api/client', () => ({
     authAPI: { getCurrentUser: jest.fn() },
 }));
 
-jest.mock('../context/AuthContext', () => ({
-    useAuth: () => ({ user: { company_name: 'Acme' }, organization: { industry: 'hvac', name: 'Acme' }, logout: jest.fn() }),
-}));
+// The admin flag comes from the real AuthContext, which loads it from /me.
 
 const renderNavbar = () =>
     render(
         <MemoryRouter>
-            <LanguageProvider><Navbar /></LanguageProvider>
+            <AuthProvider><LanguageProvider><Navbar /></LanguageProvider></AuthProvider>
         </MemoryRouter>
     );
 

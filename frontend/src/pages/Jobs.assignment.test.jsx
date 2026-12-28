@@ -234,7 +234,7 @@ describe('Jobs page — unassigned filter', () => {
         mockLoad([pageJobs[2]]);
         renderWithLanguage(<Jobs />, '/jobs?filter=unassigned');
 
-        expect(await screen.findByText('No jobs found. Create your first job!')).toBeInTheDocument();
+        expect(await screen.findByText('Every open job has a technician')).toBeInTheDocument();
     });
 
     it('shows assignment badges in the list', async () => {
@@ -254,7 +254,7 @@ describe('Jobs page — editing a job', () => {
     const openEditFor = async (title) => {
         const item = (await screen.findByText(title)).closest('li');
         userEvent.click(within(item).getByRole('button', { name: 'Edit' }));
-        return screen.getByRole('heading', { name: 'Edit Job' }).closest('div').parentElement;
+        return screen.getByRole('dialog', { name: 'Edit Job' });
     };
 
     beforeEach(() => {
@@ -408,7 +408,8 @@ describe('Jobs page — start and complete', () => {
 describe('Jobs page — deleting a job', () => {
     const deleteFirstJob = async () => {
         const item = (await screen.findByText('Unassigned job')).closest('li');
-        userEvent.click(within(item).getByRole('button', { name: /^(Delete|מחיקה)$/ }));
+        userEvent.click(within(item).getByRole('button', { name: /^(More actions|פעולות נוספות)$/ }));
+        userEvent.click(await screen.findByRole('menuitem', { name: /^(Delete|מחיקה)$/ }));
     };
 
     beforeEach(() => {

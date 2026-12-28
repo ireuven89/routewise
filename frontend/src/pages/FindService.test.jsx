@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { MemoryRouter, Routes, Route, useParams } from 'react-router-dom';
 import '@testing-library/jest-dom';
@@ -206,5 +206,39 @@ describe('FindService — Post Job flow', () => {
                 expect.objectContaining({ customer_name: 'Jane Doe', customer_phone: '0501234567' })
             )
         );
+    });
+
+    it('sends the preferred time as a full timestamp (the API rejects a local one)', async () => {
+        serviceRequestsAPI.create.mockResolvedValue({ data: { access_token: 'tok-3' } });
+        renderFindService();
+
+        await fillLocationAndServiceType();
+        fireEvent.change(screen.getByLabelText('Preferred time (optional)'), { target: { value: '2026-10-01T10:00' } });
+        await userEvent.click(screen.getByRole('button', { name: /Post Job/ }));
+        await userEvent.type(screen.getByPlaceholderText('John Smith'), 'Jane Doe');
+        await userEvent.type(screen.getByPlaceholderText('050-123-4567'), '0501234567');
+        await userEvent.click(screen.getByRole('button', { name: 'Send Request' }));
+
+        await waitFor(() => expect(serviceRequestsAPI.create).toHaveBeenCalledWith(
+            expect.objectContaining({ preferred_time: new Date('2026-10-01T10:00').toISOString() })
+        ));
+    });
+
+    it('lets the customer type an address and share their location when maps are off', async () => {
+        publicConfigAPI.getGoogleMaps.mockResolvedValue({ data: { enabled: false } });
+        const original = navigator.geolocation;
+        Object.defineProperty(navigator, 'geolocation', {
+            configurable: true,
+            value: { getCurrentPosition: (ok) => ok({ coords: { latitude: 32.1, longitude: 34.8 } }) },
+        });
+        renderFindService();
+
+        await userEvent.click(screen.getByRole('button', { name: 'HVAC / A/C' }));
+        await userEvent.click(await screen.findByRole('button', { name: 'Use my location' }));
+        expect(screen.getByRole('button', { name: /Post Job/ })).toBeDisabled(); // still no address
+        await userEvent.type(screen.getByLabelText('Your address'), 'Herzl 1');
+
+        expect(screen.getByRole('button', { name: /Post Job/ })).not.toBeDisabled();
+        Object.defineProperty(navigator, 'geolocation', { configurable: true, value: original });
     });
 });

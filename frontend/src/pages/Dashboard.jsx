@@ -1,20 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
-import {
-    FaBriefcase,
-    FaCalendarCheck,
-    FaUsers,
-    FaPlus,
-    FaClock,
-    FaCopy,
-    FaCheck,
-    FaHardHat,
-    FaWrench,
-    FaCheckCircle,
-    FaPhone,
-    FaChartBar,
-    FaArrowRight,
-} from 'react-icons/fa';
+import { FaCalendarCheck, FaChartBar, FaClock, FaHardHat, FaUsers } from 'react-icons/fa';
+import { FiAlertTriangle, FiArrowRight, FiCheck, FiClock, FiCopy, FiPhone, FiPlus, FiUserPlus } from 'react-icons/fi';
 import {
     BarChart,
     Bar,
@@ -30,28 +17,23 @@ import { customersAPI, dashboardAPI, jobsAPI, workersAPI } from '../api/client';
 import { needsTechnician } from './Jobs';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { industryLabels } from '../utils/industry';
+import { formatLongDate, formatMoney, formatTime, jobTitle, localeFor } from '../utils/format';
 import ServiceCallModal from '../components/ServiceCallModal';
 import JobModal from '../components/JobModal';
 import CustomerModal from '../components/CustomerModal';
 import WorkerModal from '../components/WorkerModal';
+import { Avatar, Button, Card, CardHeader, EmptyState, ErrorState, StatusChip, buttonClass, useFeedback } from '../components/ui';
+
+const TODAY_LIMIT = 6;
 
 // ─── Dashboard ───────────────────────────────────────────────────────────────
 const Dashboard = () => {
     const { organization } = useAuth();
-    const { t } = useLanguage();
-    const industry = organization?.industry || 'hvac';
-    const isConstruction = industry === 'construction';
-
-    const industryT = {
-        workers: t(`industry.${industry}.workers`),
-        workerSingle: t(`industry.${industry}.workerSingle`),
-        jobs: t(`industry.${industry}.jobs`),
-        jobSingle: t(`industry.${industry}.jobSingle`),
-        newJob: t(`industry.${industry}.newJob`),
-        addWorker: t(`industry.${industry}.addWorker`),
-        registerWorker: t(`industry.${industry}.registerWorker`),
-        icon: isConstruction ? FaHardHat : FaWrench,
-    };
+    const { t, language } = useLanguage();
+    const { notify } = useFeedback();
+    const isConstruction = organization?.industry === 'construction';
+    const labels = industryLabels(t, organization?.industry);
 
     const [stats, setStats] = useState({
         totalJobs: 0,
@@ -64,583 +46,399 @@ const Dashboard = () => {
     const [todayJobs, setTodayJobs] = useState([]);
     const [dispatch, setDispatch] = useState({ needsTechnician: 0, waiting: 0 });
     const [workers, setWorkers] = useState([]);
-    const [allWorkers, setAllWorkers] = useState([]);
     const [customers, setCustomers] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [failed, setFailed] = useState(false);
     const [revenueStats, setRevenueStats] = useState(null);
-    const [revenueLoading, setRevenueLoading] = useState(true);
-    const [copied, setCopied] = useState(false);
-    const [showServiceCallModal, setShowServiceCallModal] = useState(false);
-    const [showJobModal, setShowJobModal] = useState(false);
-    const [showCustomerModal, setShowCustomerModal] = useState(false);
-    const [showWorkerModal, setShowWorkerModal] = useState(false);
+    const [modal, setModal] = useState(null); // 'serviceCall' | 'job' | 'customer' | 'worker'
+    const closeModal = useCallback(() => setModal(null), []);
 
     const fetchDashboardData = useCallback(async () => {
-        setLoading(true);
-        setRevenueLoading(true);
         try {
             const [jobsRes, customersRes, workersRes, statsRes] = await Promise.all([
                 jobsAPI.getAll(),
                 customersAPI.getAll(),
                 workersAPI.getAll(false),
-                dashboardAPI.getStats(),
+                // Revenue is extra: without it the day's work still shows.
+                dashboardAPI.getStats().catch((error) => {
+                    console.error('Failed to load revenue:', error);
+                    return { data: null };
+                }),
             ]);
 
             const jobs = jobsRes.data || [];
             const allWorkers = workersRes.data || [];
 
-            const scheduledJobs = jobs.filter((j) => j.status === 'scheduled');
-            const activeJobs = jobs.filter((j) => j.status === 'in_progress');
-            const completedJobs = jobs.filter((j) => j.status === 'completed');
             setDispatch({
                 needsTechnician: jobs.filter(needsTechnician).length,
                 waiting: jobs.filter((j) => j.worker_id && j.assignment_status === 'pending'
                     && j.status !== 'completed' && j.status !== 'cancelled').length,
             });
 
-            if (!isConstruction) {
-                const now = new Date();
-                const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0);
-                const todayEnd = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59);
-                setTodayJobs(
-                    jobs
-                        .filter((j) => {
-                            const d = new Date(j.scheduled_at);
-                            return d >= todayStart && d <= todayEnd;
-                        })
-                        .slice(0, 5)
-                );
-            }
+            const today = new Date().toDateString();
+            setTodayJobs(
+                jobs
+                    .filter((j) => j.status !== 'cancelled' && new Date(j.scheduled_at).toDateString() === today)
+                    .sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at))
+            );
 
             setStats({
                 totalJobs: jobs.length,
-                scheduledJobs: scheduledJobs.length,
-                activeJobs: activeJobs.length,
-                completedJobs: completedJobs.length,
+                scheduledJobs: jobs.filter((j) => j.status === 'scheduled').length,
+                activeJobs: jobs.filter((j) => j.status === 'in_progress').length,
+                completedJobs: jobs.filter((j) => j.status === 'completed').length,
                 totalCustomers: customersRes.data?.length || 0,
                 totalWorkers: allWorkers.length,
             });
-            setAllWorkers(allWorkers);
-            setWorkers(allWorkers.slice(0, 7));
+            setWorkers(allWorkers);
             setCustomers(customersRes.data || []);
             setRevenueStats(statsRes.data?.revenue || null);
+            setFailed(false);
         } catch (error) {
             console.error('Error fetching dashboard data:', error);
+            setFailed(true);
         } finally {
             setLoading(false);
-            setRevenueLoading(false);
         }
-    }, [isConstruction]);
+    }, []);
 
     useEffect(() => {
         fetchDashboardData();
     }, [fetchDashboardData]);
 
-    const handleCopyCode = () => {
-        if (!organization?.company_code) return;
-        navigator.clipboard.writeText(organization.company_code).then(() => {
-            setCopied(true);
-            setTimeout(() => setCopied(false), 2000);
-        });
-    };
-
-    const handleCreateJob = async (jobData) => {
+    // Saves from a dialog: close it and refresh, or keep it open and say what went wrong.
+    const save = (request, successKey, errorKey) => async (data) => {
         try {
-            await jobsAPI.create(jobData);
-            setShowJobModal(false);
+            await request(data);
+            closeModal();
+            notify.success(t(successKey, { name: data.name }));
             fetchDashboardData();
         } catch (error) {
-            console.error('Failed to create job:', error);
+            console.error('Failed to save:', error);
+            notify.error(t(errorKey));
         }
     };
 
-    const handleCreateCustomer = async (customerData) => {
-        try {
-            await customersAPI.create(customerData);
-            setShowCustomerModal(false);
-            fetchDashboardData();
-        } catch (error) {
-            console.error('Failed to create customer:', error);
-        }
-    };
-
-    const handleCreateWorker = async (workerData) => {
-        try {
-            await workersAPI.create(workerData);
-            setShowWorkerModal(false);
-            fetchDashboardData();
-        } catch (error) {
-            console.error('Failed to create worker:', error);
-        }
-    };
-
-    const todayLabel = new Date().toLocaleDateString('en-US', {
-        weekday: 'long',
-        month: 'long',
-        day: 'numeric',
-        year: 'numeric',
-    });
+    const activeWorkers = workers.filter((w) => w.is_active);
 
     return (
         <Layout>
-            <div className="min-h-screen bg-gray-50">
-                <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-8 space-y-6">
-
-                    {/* ── Hero Header ─────────────────────────────────────────── */}
-                    <div
-                        className="rounded-2xl shadow-xl overflow-hidden"
-                        style={{ background: 'linear-gradient(135deg, #1e3a5f 0%, #2d5a8e 60%, #1e4d7b 100%)' }}
-                    >
-                        <div className="px-6 py-6 sm:px-8 sm:py-7">
-                            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-                                {/* Left: greeting */}
-                                <div>
-                                    <p className="text-blue-300 text-sm font-medium">{todayLabel}</p>
-                                    <h1 className="text-2xl sm:text-3xl font-bold text-white mt-1">
-                                        {t('dashboard.welcome')} {organization?.name || ''}
-                                    </h1>
-                                    <div className="flex items-center gap-2 mt-2">
-                                        <span className="inline-flex items-center gap-1.5 bg-white bg-opacity-15 text-blue-100 text-xs font-semibold px-3 py-1 rounded-full">
-                                            <industryT.icon className="w-3 h-3" />
-                                            {industry.toUpperCase()}
-                                        </span>
-                                    </div>
-                                </div>
-
-                                {/* Right: actions */}
-                                <div className="flex flex-col gap-3 sm:items-end">
-                                    <div className="flex items-center gap-2">
-                                        <button
-                                            onClick={() => setShowServiceCallModal(true)}
-                                            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold text-white shadow-md hover:shadow-lg transition-all duration-200 hover:-translate-y-0.5"
-                                            style={{ backgroundColor: '#ff6b35' }}
-                                        >
-                                            <FaPhone className="w-3.5 h-3.5" />
-                                            {t('dashboard.newServiceCall')}
-                                        </button>
-                                        <Link
-                                            to="/jobs"
-                                            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl text-sm font-semibold bg-white bg-opacity-15 text-white hover:bg-opacity-25 transition-all duration-200"
-                                        >
-                                            <FaPlus className="w-3.5 h-3.5" />
-                                            {industryT.newJob}
-                                        </Link>
-                                    </div>
-
-                                    {/* Company code */}
-                                    {organization?.company_code && (
-                                        <div className="flex items-center gap-2 bg-white bg-opacity-10 border border-white border-opacity-20 rounded-xl px-4 py-2">
-                                            <div>
-                                                <p className="text-blue-300 text-xs">{t('dashboard.companyCodeLabel')}</p>
-                                                <span className="text-white font-mono font-bold tracking-widest text-base">
-                                                    {organization.company_code}
-                                                </span>
-                                            </div>
-                                            <button
-                                                onClick={handleCopyCode}
-                                                className="ml-2 flex items-center gap-1 bg-white bg-opacity-20 hover:bg-opacity-30 text-white text-xs font-medium px-2.5 py-1 rounded-lg transition-all"
-                                            >
-                                                {copied ? <FaCheck className="w-3 h-3" /> : <FaCopy className="w-3 h-3" />}
-                                                {copied ? t('dashboard.copied') : t('dashboard.copy')}
-                                            </button>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
-                        </div>
+            <div className="space-y-6">
+                {/* ── Greeting and the two ways to add work ───────────────── */}
+                <div className="rounded-2xl bg-gradient-to-br from-brand to-brand-500 px-5 py-5 sm:px-8 sm:py-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+                    <div className="min-w-0">
+                        <p className="text-brand-100 text-sm font-medium">{formatLongDate(new Date(), language)}</p>
+                        <h1 className="text-2xl font-bold text-white mt-1 break-words">
+                            {t('dashboard.welcome')} <bdi>{organization?.name || ''}</bdi>
+                        </h1>
                     </div>
-
-                    {/* ── Dispatch banner ─────────────────────────────────────── */}
-                    {(dispatch.needsTechnician > 0 || dispatch.waiting > 0) && (
-                        <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3" data-testid="dispatch-banner">
-                            <div className="text-sm text-amber-900 space-y-0.5">
-                                {dispatch.needsTechnician > 0 && (
-                                    <p className="font-semibold">⚠ {t('dashboard.dispatchNeedsTechnician', { count: dispatch.needsTechnician })}</p>
-                                )}
-                                {dispatch.waiting > 0 && (
-                                    <p>⏳ {t('dashboard.dispatchWaiting', { count: dispatch.waiting })}</p>
-                                )}
-                            </div>
-                            {dispatch.needsTechnician > 0 && (
-                                <Link
-                                    to="/jobs?filter=unassigned"
-                                    className="inline-flex items-center justify-center rounded-xl bg-[#ff6b35] px-4 py-2 text-sm font-semibold text-white hover:opacity-90"
-                                >
-                                    {t('dashboard.dispatchCta')}
-                                </Link>
-                            )}
-                        </div>
-                    )}
-
-                    {/* ── Stat Cards ──────────────────────────────────────────── */}
-                    <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-                        {loading ? (
-                            <>
-                                <StatCardSkeleton /><StatCardSkeleton />
-                                <StatCardSkeleton /><StatCardSkeleton />
-                            </>
-                        ) : isConstruction ? (
-                            <>
-                                <StatCard title={t('dashboard.activeProjects')} value={stats.activeJobs} sub={`${stats.scheduledJobs} ${t('dashboard.scheduled')}`} link="/jobs" icon={FaBriefcase} color="blue" />
-                                <StatCard title={t('dashboard.completed')} value={stats.completedJobs} sub={t('dashboard.thisQuarter')} link="/jobs?status=completed" icon={FaCheckCircle} color="emerald" />
-                                <StatCard title={t('dashboard.totalProjects')} value={stats.totalJobs} sub={t('dashboard.allTime')} link="/jobs" icon={FaCalendarCheck} color="violet" />
-                                <StatCard title={industryT.workers} value={stats.totalWorkers} link="/technicians" icon={FaHardHat} color="amber" />
-                            </>
-                        ) : (
-                            <>
-                                <StatCard title={t('dashboard.totalJobs')} value={stats.totalJobs} link="/jobs" icon={FaBriefcase} color="blue" />
-                                <StatCard title={t('dashboard.scheduledToday')} value={stats.scheduledJobs} link="/jobs?status=scheduled" icon={FaCalendarCheck} color="emerald" />
-                                <StatCard title={t('dashboard.customers')} value={stats.totalCustomers} link="/customers" icon={FaUsers} color="violet" />
-                                <StatCard title={industryT.workers} value={stats.totalWorkers} link="/technicians" icon={FaWrench} color="amber" />
-                            </>
-                        )}
-                    </div>
-
-                    {/* ── Revenue Board ───────────────────────────────────────── */}
-                    {revenueLoading ? (
-                        <CardSkeleton />
-                    ) : (
-                        <RevenueBoardPanel revenueStats={revenueStats} t={t} />
-                    )}
-
-                    {/* ── Main Panels ─────────────────────────────────────────── */}
-                    <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-                        <div className="lg:col-span-2">
-                            {loading ? (
-                                <CardSkeleton />
-                            ) : isConstruction ? (
-                                <ActiveWorkersPanel workers={workers} industryT={industryT} t={t} />
-                            ) : (
-                                <TodaySchedulePanel todayJobs={todayJobs} t={t} />
-                            )}
-                        </div>
-                        <div className="lg:col-span-1">
-                            {loading ? (
-                                <CardSkeleton />
-                            ) : (
-                                <QuickActionsPanel
-                                    t={t}
-                                    industryT={industryT}
-                                    onServiceCall={() => setShowServiceCallModal(true)}
-                                    onNewJob={() => setShowJobModal(true)}
-                                    onAddCustomer={() => setShowCustomerModal(true)}
-                                    onAddWorker={() => setShowWorkerModal(true)}
-                                />
-                            )}
-                        </div>
+                    <div className="flex flex-col sm:flex-row gap-2 flex-shrink-0">
+                        <Button variant="accent" onClick={() => setModal('serviceCall')}>
+                            <FiPhone className="w-4 h-4" aria-hidden="true" />
+                            {t('dashboard.newServiceCall')}
+                        </Button>
+                        <button type="button" onClick={() => setModal('job')}
+                            className="inline-flex items-center justify-center gap-2 h-11 sm:h-10 px-4 rounded-xl text-sm font-semibold bg-white/15 text-white hover:bg-white/25 transition-colors focus:outline-none focus-visible:ring-2 focus-visible:ring-white">
+                            <FiPlus className="w-4 h-4" aria-hidden="true" />
+                            {labels.newJob}
+                        </button>
                     </div>
                 </div>
+
+                {failed && (
+                    <Card padded={false}>
+                        <ErrorState onRetry={() => { setLoading(true); fetchDashboardData(); }} />
+                    </Card>
+                )}
+
+                {/* ── Dispatch banner ─────────────────────────────────────── */}
+                {(dispatch.needsTechnician > 0 || dispatch.waiting > 0) && (
+                    <div className="rounded-2xl border border-amber-200 bg-amber-50 px-5 py-4 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3" data-testid="dispatch-banner">
+                        <div className="text-sm text-amber-900 space-y-1">
+                            {dispatch.needsTechnician > 0 && (
+                                <p className="font-semibold flex items-center gap-2">
+                                    <FiAlertTriangle className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                                    {t(dispatch.needsTechnician === 1 ? 'dashboard.dispatchNeedsTechnicianOne' : 'dashboard.dispatchNeedsTechnician', { count: dispatch.needsTechnician })}
+                                </p>
+                            )}
+                            {dispatch.waiting > 0 && (
+                                <p className="flex items-center gap-2">
+                                    <FiClock className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                                    {t(dispatch.waiting === 1 ? 'dashboard.dispatchWaitingOne' : 'dashboard.dispatchWaiting', { count: dispatch.waiting })}
+                                </p>
+                            )}
+                        </div>
+                        {dispatch.needsTechnician > 0 && (
+                            <Link to="/jobs?filter=unassigned" className={buttonClass('primary')}>
+                                {t('dashboard.dispatchCta')}
+                            </Link>
+                        )}
+                    </div>
+                )}
+
+                {!failed && (
+                    <>
+                        {/* ── The day's work first ────────────────────────── */}
+                        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-start">
+                            <div className="lg:col-span-2 space-y-6">
+                                {loading ? <CardSkeleton /> : (
+                                    <TodaySchedulePanel jobs={todayJobs} t={t} onNewJob={() => setModal('job')} />
+                                )}
+                                {!loading && isConstruction && (
+                                    <TeamPanel workers={activeWorkers.slice(0, 7)} labels={labels} t={t} onAdd={() => setModal('worker')} />
+                                )}
+                            </div>
+                            <div className="space-y-6">
+                                <QuickActionsPanel t={t} labels={labels}
+                                    onAddCustomer={() => setModal('customer')} onAddWorker={() => setModal('worker')} />
+                                {organization?.company_code && (
+                                    <CompanyCodeCard code={organization.company_code} labels={labels} t={t} />
+                                )}
+                            </div>
+                        </div>
+
+                        {/* ── Totals ──────────────────────────────────────── */}
+                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                            {loading ? (
+                                <>
+                                    <StatCardSkeleton /><StatCardSkeleton />
+                                    <StatCardSkeleton /><StatCardSkeleton />
+                                </>
+                            ) : isConstruction ? (
+                                <>
+                                    <StatCard title={t('dashboard.activeProjects')} value={stats.activeJobs} link="/jobs?filter=in_progress" />
+                                    <StatCard title={t('status.scheduled')} value={stats.scheduledJobs} link="/jobs?filter=scheduled" />
+                                    <StatCard title={t('dashboard.completed')} value={stats.completedJobs} link="/jobs?filter=completed" />
+                                    <StatCard title={labels.workers} value={stats.totalWorkers} link="/technicians" />
+                                </>
+                            ) : (
+                                <>
+                                    <StatCard title={t('dashboard.totalJobs')} value={stats.totalJobs} link="/jobs" />
+                                    <StatCard title={t('dashboard.scheduledToday')} value={stats.scheduledJobs} link="/jobs?filter=scheduled" />
+                                    <StatCard title={t('dashboard.customers')} value={stats.totalCustomers} link="/customers" />
+                                    <StatCard title={labels.workers} value={stats.totalWorkers} link="/technicians" />
+                                </>
+                            )}
+                        </div>
+
+                        {loading ? <CardSkeleton /> : <RevenueBoardPanel revenueStats={revenueStats} t={t} language={language} />}
+                    </>
+                )}
             </div>
 
             {/* ── Modals ────────────────────────────────────────────────── */}
-            {showServiceCallModal && (
+            {modal === 'serviceCall' && (
                 <ServiceCallModal
-                    workers={allWorkers}
-                    onSuccess={() => { setShowServiceCallModal(false); fetchDashboardData(); }}
-                    onClose={() => setShowServiceCallModal(false)}
+                    workers={workers}
+                    onSuccess={(result) => {
+                        closeModal();
+                        notify.success(t(result?.customer_created ? 'serviceCall.createdNew' : 'serviceCall.createdExisting'));
+                        fetchDashboardData();
+                    }}
+                    onClose={closeModal}
                 />
             )}
-            {showJobModal && (
+            {modal === 'job' && (
                 <JobModal
                     customers={customers}
-                    technicians={allWorkers}
-                    onSave={handleCreateJob}
-                    onClose={() => setShowJobModal(false)}
+                    technicians={activeWorkers}
+                    onSave={save(jobsAPI.create, 'jobs.created', 'jobs.failedCreate')}
+                    onClose={closeModal}
                 />
             )}
-            {showCustomerModal && (
-                <CustomerModal
-                    onSave={handleCreateCustomer}
-                    onClose={() => setShowCustomerModal(false)}
-                />
+            {modal === 'customer' && (
+                <CustomerModal onSave={save(customersAPI.create, 'customers.created', 'customers.failedCreate')} onClose={closeModal} />
             )}
-            {showWorkerModal && (
-                <WorkerModal
-                    onSave={handleCreateWorker}
-                    onClose={() => setShowWorkerModal(false)}
-                />
+            {modal === 'worker' && (
+                <WorkerModal onSave={save(workersAPI.create, 'workers.created', 'workers.failedCreate')} onClose={closeModal} />
             )}
         </Layout>
     );
 };
 
-// ─── StatCard ─────────────────────────────────────────────────────────────────
-const statThemes = {
-    blue:    { circle: 'bg-blue-100',    icon: 'text-blue-600',    value: 'text-blue-600',    ring: 'ring-blue-100' },
-    emerald: { circle: 'bg-emerald-100', icon: 'text-emerald-600', value: 'text-emerald-600', ring: 'ring-emerald-100' },
-    violet:  { circle: 'bg-violet-100',  icon: 'text-violet-600',  value: 'text-violet-600',  ring: 'ring-violet-100' },
-    amber:   { circle: 'bg-amber-100',   icon: 'text-amber-600',   value: 'text-amber-600',   ring: 'ring-amber-100' },
-};
+const FOCUS_RING = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
 
-const StatCard = ({ title, value, sub, link, icon: Icon, color }) => {
-    const theme = statThemes[color] || statThemes.blue;
-    return (
-        <Link
-            to={link}
-            className="group bg-white rounded-2xl shadow-sm border border-gray-100 p-5 hover:shadow-md transition-all duration-200 hover:-translate-y-0.5 flex flex-col gap-4"
-        >
-            <div className={`w-11 h-11 rounded-full ${theme.circle} flex items-center justify-center ring-4 ${theme.ring}`}>
-                <Icon className={`w-5 h-5 ${theme.icon}`} />
-            </div>
-            <div>
-                <p className={`text-3xl font-bold ${theme.value}`}>{value}</p>
-                <p className="text-sm font-medium text-gray-600 mt-1">{title}</p>
-                {sub && <p className="text-xs text-gray-400 mt-0.5">{sub}</p>}
-            </div>
-        </Link>
-    );
-};
+// ─── StatCard ─────────────────────────────────────────────────────────────────
+const StatCard = ({ title, value, link }) => (
+    <Link to={link} className={`bg-white rounded-2xl border border-gray-200/70 shadow-sm p-4 sm:p-5 hover:border-brand-200 hover:shadow transition ${FOCUS_RING}`}>
+        <p className="text-2xl sm:text-3xl font-bold text-brand tabular-nums">{value}</p>
+        <p className="text-sm font-medium text-gray-600 mt-1">{title}</p>
+    </Link>
+);
 
 // ─── Revenue Board Panel ──────────────────────────────────────────────────────
-const fmt = (val) =>
-    val == null ? '—' : Number(val).toLocaleString('en-IL', { maximumFractionDigits: 0 });
-
-const RevenueMetricCard = ({ label, value, currency, highlight }) => (
-    <div className={`rounded-2xl p-5 flex flex-col gap-2 ${highlight
-        ? 'bg-gradient-to-br from-emerald-500 to-emerald-600 text-white shadow-md'
-        : 'bg-gray-50 border border-gray-100'}`}
-    >
-        <p className={`text-xs font-semibold uppercase tracking-wider ${highlight ? 'text-emerald-100' : 'text-gray-500'}`}>
-            {label}
-        </p>
-        <p className={`text-2xl font-bold ${highlight ? 'text-white' : 'text-gray-900'}`}>
-            {currency}{fmt(value)}
-        </p>
+const RevenueMetric = ({ label, value }) => (
+    <div>
+        <dt className="text-sm text-gray-600">{label}</dt>
+        <dd className="mt-1 text-xl font-bold text-gray-900 tabular-nums">{value}</dd>
     </div>
 );
 
-const RevenueBoardPanel = ({ revenueStats, t }) => {
-    const currency = t('dashboard.revenue.currency');
+// "2026-12" -> "דצמ׳ 26" / "Dec 26"
+const monthLabel = (month, language) => {
+    const [y, m] = String(month).split('-').map(Number);
+    if (!y || !m) return month;
+    return new Intl.DateTimeFormat(localeFor(language), { month: 'short', year: '2-digit' }).format(new Date(y, m - 1, 1));
+};
+
+const RevenueBoardPanel = ({ revenueStats, t, language }) => {
+    const isRTL = language === 'he';
+    const money = (value) => formatMoney(value == null ? null : Math.round(value), language);
     const chartData = (revenueStats?.revenue_by_month || []).map((m) => ({
-        name: m.month,
+        name: monthLabel(m.month, language),
         revenue: m.revenue,
     }));
 
     return (
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-            <div className="px-6 py-5 border-b border-gray-100 flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-emerald-100 flex items-center justify-center">
-                    <FaChartBar className="w-3.5 h-3.5 text-emerald-600" />
-                </div>
-                <h2 className="text-base font-semibold text-gray-900">{t('dashboard.revenue.title')}</h2>
-            </div>
-            <div className="p-6">
-                <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-                    <RevenueMetricCard label={t('dashboard.revenue.thisMonth')} value={revenueStats?.this_month} currency={currency} highlight />
-                    <RevenueMetricCard label={t('dashboard.revenue.thisWeek')} value={revenueStats?.this_week} currency={currency} />
-                    <RevenueMetricCard label={t('dashboard.revenue.totalRevenue')} value={revenueStats?.total} currency={currency} />
-                    <RevenueMetricCard label={t('dashboard.revenue.avgJobValue')} value={revenueStats?.avg_job_value} currency={currency} />
-                </div>
-                {chartData.length > 0 ? (
-                    <>
-                        <p className="text-xs font-semibold text-gray-400 uppercase tracking-wider mb-4">
-                            {t('dashboard.revenue.monthlyTrend')}
-                        </p>
+        <Card>
+            <CardHeader icon={FaChartBar} title={t('dashboard.revenue.title')} />
+            <dl className="mt-5 grid grid-cols-2 lg:grid-cols-4 gap-x-4 gap-y-5">
+                <RevenueMetric label={t('dashboard.revenue.thisMonth')} value={money(revenueStats?.this_month)} />
+                <RevenueMetric label={t('dashboard.revenue.thisWeek')} value={money(revenueStats?.this_week)} />
+                <RevenueMetric label={t('dashboard.revenue.totalRevenue')} value={money(revenueStats?.total)} />
+                <RevenueMetric label={t('dashboard.revenue.avgJobValue')} value={money(revenueStats?.avg_job_value)} />
+            </dl>
+            {chartData.length > 0 ? (
+                <div className="mt-8">
+                    <h3 className="text-sm font-medium text-gray-600 mb-4">{t('dashboard.revenue.monthlyTrend')}</h3>
+                    {/* The chart itself is drawn left-to-right; in Hebrew its axes are mirrored instead. */}
+                    <div dir="ltr">
                         <ResponsiveContainer width="100%" height={200}>
-                            <BarChart data={chartData} margin={{ top: 0, right: 4, left: 0, bottom: 0 }}>
-                                <CartesianGrid strokeDasharray="3 3" stroke="#f3f4f6" vertical={false} />
-                                <XAxis dataKey="name" tick={{ fontSize: 11, fill: '#9ca3af' }} axisLine={false} tickLine={false} />
-                                <YAxis tick={{ fontSize: 11, fill: '#9ca3af' }} axisLine={false} tickLine={false} tickFormatter={(v) => `${currency}${fmt(v)}`} />
+                            <BarChart data={chartData} margin={{ top: 4, right: 4, left: 4, bottom: 0 }}>
+                                <CartesianGrid stroke="#e5e7eb" vertical={false} />
+                                <XAxis dataKey="name" reversed={isRTL} tick={{ fontSize: 12, fill: '#4b5563' }} axisLine={false} tickLine={false} />
+                                <YAxis orientation={isRTL ? 'right' : 'left'} width={64} tick={{ fontSize: 12, fill: '#4b5563' }}
+                                    axisLine={false} tickLine={false} tickFormatter={money} />
                                 <Tooltip
-                                    formatter={(value) => [`${currency}${fmt(value)}`, t('dashboard.revenue.totalRevenue')]}
-                                    contentStyle={{ fontSize: 12, borderRadius: 12, border: 'none', boxShadow: '0 4px 20px rgba(0,0,0,0.1)' }}
-                                    cursor={{ fill: '#f0fdf4' }}
+                                    formatter={(value) => [money(value), t('dashboard.revenue.title')]}
+                                    contentStyle={{ fontSize: 13, borderRadius: 12, border: '1px solid #e5e7eb', direction: isRTL ? 'rtl' : 'ltr' }}
+                                    cursor={{ fill: '#eef3f9' }}
                                 />
-                                <Bar dataKey="revenue" fill="#10b981" radius={[6, 6, 0, 0]} maxBarSize={48} />
+                                <Bar dataKey="revenue" fill="#2d5a8e" radius={[4, 4, 0, 0]} maxBarSize={48} />
                             </BarChart>
                         </ResponsiveContainer>
-                    </>
-                ) : (
-                    <div className="py-8 text-center">
-                        <div className="w-12 h-12 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-3">
-                            <FaChartBar className="w-5 h-5 text-gray-300" />
-                        </div>
-                        <p className="text-sm text-gray-400">{t('dashboard.revenue.noData')}</p>
                     </div>
-                )}
-            </div>
-        </div>
+                </div>
+            ) : (
+                <p className="mt-6 text-sm text-gray-600">{t('dashboard.revenue.noData')}</p>
+            )}
+        </Card>
     );
 };
 
-// ─── Today's Schedule Panel ───────────────────────────────────────────────────
-const TodaySchedulePanel = ({ todayJobs, t }) => (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden h-full">
-        <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center">
-                    <FaClock className="w-3.5 h-3.5 text-blue-600" />
-                </div>
-                <h2 className="text-base font-semibold text-gray-900">{t('dashboard.todaySchedule')}</h2>
-            </div>
-            <Link to="/jobs" className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700">
-                {t('dashboard.viewAll')} <FaArrowRight className="w-2.5 h-2.5" />
-            </Link>
-        </div>
+// ─── Panels ───────────────────────────────────────────────────────────────────
+const PanelLink = ({ to, children }) => (
+    <Link to={to} className={`inline-flex items-center gap-1 min-h-[2.75rem] sm:min-h-0 text-sm font-semibold text-brand-500 hover:text-brand whitespace-nowrap rounded ${FOCUS_RING}`}>
+        {children}
+        <FiArrowRight className="w-4 h-4 rtl:-scale-x-100" aria-hidden="true" />
+    </Link>
+);
 
-        {todayJobs.length === 0 ? (
-            <div className="px-6 py-12 text-center">
-                <div className="w-14 h-14 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <FaCalendarCheck className="w-6 h-6 text-gray-300" />
-                </div>
-                <p className="text-gray-500 text-sm font-medium">{t('dashboard.noJobsToday')}</p>
-                <Link
-                    to="/jobs"
-                    className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700"
-                >
-                    <FaPlus className="w-3 h-3" />
-                    {t('dashboard.scheduleAJob')}
-                </Link>
-            </div>
+const TodaySchedulePanel = ({ jobs, t, onNewJob }) => (
+    <Card padded={false}>
+        <CardHeader className="px-5 sm:px-6 py-4 border-b border-gray-100 items-center" icon={FaClock} title={t('dashboard.todaySchedule')}
+            action={<PanelLink to="/jobs">{t('dashboard.viewAll')}</PanelLink>} />
+        {jobs.length === 0 ? (
+            <EmptyState icon={FaCalendarCheck} title={t('dashboard.noJobsToday')} className="py-8"
+                action={<Button variant="secondary" onClick={onNewJob}>{t('dashboard.scheduleAJob')}</Button>} />
         ) : (
-            <div className="divide-y divide-gray-50">
-                {todayJobs.map((job) => (
-                    <Link
-                        key={job.id}
-                        to={`/jobs/${job.id}`}
-                        className="flex items-center px-6 py-4 hover:bg-gray-50 transition-colors duration-100 group"
-                    >
-                        <div className="flex-shrink-0 mr-4">
-                            <span className="inline-block text-xs font-bold text-blue-600 bg-blue-50 border border-blue-100 px-2.5 py-1 rounded-lg min-w-[52px] text-center">
-                                {new Date(job.scheduled_at).toLocaleTimeString('en-US', {
-                                    hour: '2-digit',
-                                    minute: '2-digit',
-                                })}
+            <ul className="divide-y divide-gray-100">
+                {jobs.slice(0, TODAY_LIMIT).map((job) => (
+                    <li key={job.id}>
+                        <Link to={`/jobs?job=${job.id}`} className={`flex items-start gap-4 px-5 sm:px-6 py-3.5 hover:bg-gray-50 transition-colors ${FOCUS_RING} focus-visible:ring-inset`}>
+                            <span className="text-sm font-bold text-brand tabular-nums w-11 flex-shrink-0 pt-0.5">{formatTime(job.scheduled_at)}</span>
+                            <span className="flex-1 min-w-0">
+                                <span className="block text-sm font-semibold text-gray-900"><bdi>{jobTitle(job, t)}</bdi></span>
+                                <span className="block text-sm text-gray-600 mt-0.5">
+                                    <bdi>{job.customer?.name}</bdi>
+                                    {job.worker?.name && <> · <bdi>{job.worker.name}</bdi></>}
+                                    {needsTechnician(job) && <> · <span className="font-medium text-amber-800">{t('jobs.needsTechnician')}</span></>}
+                                </span>
                             </span>
-                        </div>
-                        <div className="flex-1 min-w-0">
-                            <p className="text-sm font-semibold text-gray-900 group-hover:text-blue-600 transition-colors truncate">
-                                {job.title}
-                            </p>
-                            {job.description && (
-                                <p className="text-xs text-gray-400 truncate mt-0.5">{job.description}</p>
-                            )}
-                        </div>
-                        <div className="flex-shrink-0 ml-3">
-                            <StatusBadge status={job.status} t={t} />
-                        </div>
-                    </Link>
+                            <StatusChip status={job.status} t={t} />
+                        </Link>
+                    </li>
                 ))}
-            </div>
+                {jobs.length > TODAY_LIMIT && (
+                    <li className="px-5 sm:px-6 py-3">
+                        <PanelLink to="/jobs">{t('dashboard.moreToday', { count: jobs.length - TODAY_LIMIT })}</PanelLink>
+                    </li>
+                )}
+            </ul>
         )}
-    </div>
+    </Card>
 );
 
-// ─── Active Workers Panel ─────────────────────────────────────────────────────
-const getWorkerStatus = (worker) => (!worker.is_active ? 'offline' : 'available');
-
-const ActiveWorkersPanel = ({ workers, industryT, t }) => (
-    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden h-full">
-        <div className="px-6 py-5 border-b border-gray-100 flex items-center justify-between">
-            <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-full bg-amber-100 flex items-center justify-center">
-                    <FaHardHat className="w-3.5 h-3.5 text-amber-600" />
-                </div>
-                <h2 className="text-base font-semibold text-gray-900">
-                    {t('dashboard.activeWorkers', { workers: industryT.workers })}
-                </h2>
-            </div>
-            <Link to="/technicians" className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-700">
-                {t('dashboard.viewAll')} <FaArrowRight className="w-2.5 h-2.5" />
-            </Link>
-        </div>
-
+const TeamPanel = ({ workers, labels, t, onAdd }) => (
+    <Card padded={false}>
+        <CardHeader className="px-5 sm:px-6 py-4 border-b border-gray-100 items-center" icon={FaHardHat}
+            title={t('dashboard.activeWorkers', { workers: labels.workers })}
+            action={<PanelLink to="/technicians">{t('dashboard.viewAllWorkers', { workers: labels.workers })}</PanelLink>} />
         {workers.length === 0 ? (
-            <div className="px-6 py-12 text-center">
-                <div className="w-14 h-14 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                    <FaUsers className="w-6 h-6 text-gray-300" />
-                </div>
-                <p className="text-gray-500 text-sm font-medium">
-                    {t('dashboard.noWorkersYet', { workers: industryT.workers.toLowerCase() })}
-                </p>
-                <Link to="/technicians" className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700">
-                    <FaPlus className="w-3 h-3" />
-                    {industryT.addWorker}
-                </Link>
-            </div>
+            <EmptyState icon={FaUsers} title={t('dashboard.noWorkersYet', { workers: labels.workers.toLowerCase() })} className="py-8"
+                action={<Button variant="secondary" onClick={onAdd}>{labels.addWorker}</Button>} />
         ) : (
-            <div className="divide-y divide-gray-50">
-                {workers.map((worker) => {
-                    const status = getWorkerStatus(worker);
-                    const statusColor = { available: 'bg-emerald-400', onsite: 'bg-amber-400', offline: 'bg-gray-300' }[status];
-                    const statusLabel = {
-                        available: t('dashboard.available'),
-                        onsite: t('dashboard.onsite'),
-                        offline: t('dashboard.offline'),
-                    }[status];
-                    const initials = (worker.name || '??').split(' ').map((n) => n[0]).join('').toUpperCase().slice(0, 2);
-
-                    return (
-                        <div key={worker.id} className="flex items-center px-6 py-4">
-                            <div className="flex-shrink-0 w-10 h-10 rounded-full bg-gradient-to-br from-blue-500 to-blue-600 flex items-center justify-center mr-3 shadow-sm">
-                                <span className="text-xs font-bold text-white">{initials}</span>
-                            </div>
-                            <div className="flex-1 min-w-0">
-                                <p className="text-sm font-semibold text-gray-900 truncate">{worker.name}</p>
-                                <p className="text-xs text-gray-400 truncate">{worker.role || industryT.workerSingle}</p>
-                            </div>
-                            <div className="flex items-center gap-1.5 flex-shrink-0">
-                                <span className={`w-2 h-2 rounded-full ${statusColor}`} />
-                                <span className="text-xs text-gray-500">{statusLabel}</span>
-                            </div>
-                        </div>
-                    );
-                })}
-            </div>
+            <ul className="divide-y divide-gray-100">
+                {workers.map((worker) => (
+                    <li key={worker.id} className="flex items-center gap-3 px-5 sm:px-6 py-3">
+                        <Avatar name={worker.name} />
+                        <span className="text-sm font-semibold text-gray-900 truncate"><bdi>{worker.name}</bdi></span>
+                    </li>
+                ))}
+            </ul>
         )}
-    </div>
+    </Card>
 );
 
-// ─── Quick Actions Panel ──────────────────────────────────────────────────────
-const QuickActionsPanel = ({ t, industryT, onServiceCall, onNewJob, onAddCustomer, onAddWorker }) => {
+const QuickActionsPanel = ({ t, labels, onAddCustomer, onAddWorker }) => {
     const actions = [
-        { onClick: onServiceCall, icon: FaPhone,       label: t('dashboard.newServiceCall'), sub: t('dashboard.newServiceCallSub'), color: 'orange' },
-        { onClick: onNewJob,      icon: FaBriefcase,   label: industryT.newJob,               sub: `${t('dashboard.createA')} ${industryT.jobSingle.toLowerCase()}`, color: 'blue' },
-        { onClick: onAddCustomer, icon: FaUsers,       label: t('dashboard.addCustomer'),     sub: t('dashboard.addCustomerSub'), color: 'violet' },
-        { onClick: onAddWorker,   icon: industryT.icon, label: industryT.addWorker,            sub: industryT.registerWorker, color: 'emerald' },
+        { onClick: onAddCustomer, icon: FiUserPlus, label: t('dashboard.addCustomer') },
+        { onClick: onAddWorker, icon: FaHardHat, label: labels.addWorker },
     ];
-    const iconBg = { orange: 'bg-orange-100 text-orange-600', blue: 'bg-blue-100 text-blue-600', violet: 'bg-violet-100 text-violet-600', emerald: 'bg-emerald-100 text-emerald-600' };
-
     return (
-        <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden h-full">
-            <div className="px-6 py-5 border-b border-gray-100">
-                <h2 className="text-base font-semibold text-gray-900">{t('dashboard.quickActions')}</h2>
-            </div>
-            <div className="p-4 space-y-2">
-                {actions.map(({ onClick, icon: Icon, label, sub, color }) => (
-                    <button
-                        key={label}
-                        onClick={onClick}
-                        className="flex items-center gap-4 w-full px-4 py-3.5 rounded-xl hover:bg-gray-50 transition-colors duration-150 text-left group"
-                    >
-                        <div className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 ${iconBg[color]}`}>
-                            <Icon className="w-4 h-4" />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                            <p className="text-sm font-semibold text-gray-900 group-hover:text-blue-600 transition-colors">{label}</p>
-                            <p className="text-xs text-gray-400 truncate">{sub}</p>
-                        </div>
-                        <FaArrowRight className="w-3 h-3 text-gray-300 group-hover:text-blue-400 transition-colors flex-shrink-0" />
+        <Card padded={false}>
+            <CardHeader className="px-5 sm:px-6 pt-5 pb-2" title={t('dashboard.quickActions')} />
+            <div className="px-2 sm:px-3 pb-3">
+                {actions.map(({ onClick, icon: Icon, label }) => (
+                    <button key={label} type="button" onClick={onClick}
+                        className={`flex items-center gap-3 w-full h-12 px-3 rounded-xl text-start text-sm font-semibold text-gray-800 hover:bg-gray-50 transition-colors ${FOCUS_RING}`}>
+                        <span className="w-8 h-8 rounded-full bg-brand-50 text-brand flex items-center justify-center flex-shrink-0">
+                            <Icon className="w-4 h-4" aria-hidden="true" />
+                        </span>
+                        {label}
                     </button>
                 ))}
             </div>
-        </div>
+        </Card>
     );
 };
 
-// ─── StatusBadge ──────────────────────────────────────────────────────────────
-const StatusBadge = ({ status, t }) => {
-    const config = {
-        scheduled:   { bg: 'bg-blue-50',    text: 'text-blue-700',    key: 'status.scheduled' },
-        in_progress: { bg: 'bg-amber-50',   text: 'text-amber-700',   key: 'status.inProgress' },
-        completed:   { bg: 'bg-emerald-50', text: 'text-emerald-700', key: 'status.completed' },
-        cancelled:   { bg: 'bg-red-50',     text: 'text-red-700',     key: 'status.cancelled' },
-    }[status] || { bg: 'bg-gray-50', text: 'text-gray-700', key: null };
+const CompanyCodeCard = ({ code, labels, t }) => {
+    const { notify } = useFeedback();
+    const [copied, setCopied] = useState(false);
+
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(code);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch {
+            notify.error(t('dashboard.copyFailed'));
+        }
+    };
 
     return (
-        <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${config.bg} ${config.text}`}>
-            {config.key ? t(config.key) : status}
-        </span>
+        <Card>
+            <h2 className="text-base font-semibold text-gray-900">{t('dashboard.companyCodeLabel')}</h2>
+            <p className="text-sm text-gray-600 mt-1">{t('dashboard.companyCodeDesc', { workers: labels.workers.toLowerCase() })}</p>
+            <div className="mt-3 flex items-center justify-between gap-3 rounded-xl bg-gray-50 border border-gray-200 ps-4 pe-1.5 py-1.5">
+                <bdi className="text-sm font-bold text-gray-900 break-words min-w-0 select-all">{code}</bdi>
+                <Button size="sm" variant="ghost" onClick={copy}>
+                    {copied ? <FiCheck className="w-4 h-4" aria-hidden="true" /> : <FiCopy className="w-4 h-4" aria-hidden="true" />}
+                    <span aria-live="polite">{copied ? t('dashboard.copied') : t('dashboard.copy')}</span>
+                </Button>
+            </div>
+        </Card>
     );
 };
 

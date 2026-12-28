@@ -138,16 +138,19 @@ func (s *AuthServiceImpl) GetUserProfile(userID uint) (*models.OrganizationUser,
 	return user, org, nil
 }
 
+// ErrInvalidCredentials: unknown email or wrong password (deliberately the same error).
+var ErrInvalidCredentials = errors.New("invalid credentials")
+
 func (s *AuthServiceImpl) Login(ctx context.Context, email string, password string) (*models.OrganizationUser, *models.Organization, string, error) {
 	// 1. Find user
 	user, err := s.organizationUserRepo.FindByEmail(email)
 	if err != nil {
-		return nil, nil, "", errors.New("invalid credentials")
+		return nil, nil, "", ErrInvalidCredentials
 	}
 
 	// 2. Verify password (business logic)
 	if err := bcrypt.CompareHashAndPassword([]byte(user.Password), []byte(password)); err != nil {
-		return nil, nil, "", errors.New("invalid credentials")
+		return nil, nil, "", ErrInvalidCredentials
 	}
 
 	// 3. Get organization

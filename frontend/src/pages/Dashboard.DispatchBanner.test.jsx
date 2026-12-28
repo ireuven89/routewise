@@ -99,7 +99,7 @@ describe('Dashboard dispatch banner', () => {
         renderDashboard([job({}), job({ worker_id: 7, assignment_status: 'accepted' })]);
 
         const banner = await screen.findByTestId('dispatch-banner');
-        expect(banner).toHaveTextContent('1 jobs need a technician');
+        expect(banner).toHaveTextContent('1 job needs a technician');
         expect(banner).not.toHaveTextContent(/waiting for the technician/);
         expect(screen.getByRole('link', { name: 'Assign now' })).toBeInTheDocument();
     });
@@ -139,8 +139,8 @@ describe('Dashboard dispatch banner', () => {
         renderDashboard([job({}), job({ worker_id: 7, assignment_status: 'pending' })]);
 
         const banner = await screen.findByTestId('dispatch-banner');
-        expect(banner).toHaveTextContent('1 עבודות ממתינות לשיבוץ טכנאי');
-        expect(banner).toHaveTextContent('1 ממתינות לאישור הטכנאי');
+        expect(banner).toHaveTextContent('עבודה אחת ממתינה לשיבוץ טכנאי');
+        expect(banner).toHaveTextContent('עבודה אחת ממתינה לאישור הטכנאי');
         expect(screen.getByRole('link', { name: 'שבצו עכשיו' })).toBeInTheDocument();
     });
 });

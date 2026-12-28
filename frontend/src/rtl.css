@@ -74,3 +74,8 @@
     direction: ltr;
     text-align: right;
 }
+
+/* Phone inputs that sit in an explicitly left-to-right group (country code + number) */
+[dir="rtl"] [dir="ltr"] input[type="tel"] {
+    text-align: left;
+}
