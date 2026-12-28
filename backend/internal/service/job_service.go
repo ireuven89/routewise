@@ -97,6 +97,7 @@ type CreateJobInput struct {
 	DurationMinutes int
 	Price           *float64
 	Metadata        models.JSON
+	IdempotencyKey  string
 }
 
 type UpdateJobInput struct {
@@ -145,6 +146,9 @@ func (s *JobSvc) Create(input CreateJobInput) (*models.Job, error) {
 		DurationMinutes: duration,
 		Price:           input.Price,
 		Metadata:        input.Metadata,
+	}
+	if input.IdempotencyKey != "" {
+		job.IdempotencyKey = &input.IdempotencyKey
 	}
 
 	if err := s.repo.Create(job); err != nil {

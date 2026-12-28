@@ -168,6 +168,7 @@ describe('FindService — Post Job flow', () => {
                 address: '123 Main St',
                 preferred_time: null,
                 language: 'en',
+                idempotency_key: expect.any(String),
             })
         );
 
@@ -241,5 +242,27 @@ describe('FindService — Post Job flow', () => {
 
         expect(screen.getByRole('button', { name: /Post Job/ })).not.toBeDisabled();
         Object.defineProperty(navigator, 'geolocation', { configurable: true, value: original });
+    });
+
+    it('resends a failed request with the same key, and an edited one with a new key', async () => {
+        serviceRequestsAPI.create.mockRejectedValue(new Error('reply lost'));
+        renderFindService();
+        await fillLocationAndServiceType();
+        await userEvent.click(screen.getByRole('button', { name: /Post Job/ }));
+        await userEvent.type(screen.getByPlaceholderText('John Smith'), 'Jane');
+        await userEvent.type(screen.getByPlaceholderText('050-123-4567'), '0501234567');
+        const send = async (times) => {
+            await userEvent.click(await screen.findByRole('button', { name: 'Send Request' }));
+            await waitFor(() => expect(serviceRequestsAPI.create).toHaveBeenCalledTimes(times));
+        };
+        await send(1);
+        await send(2);
+        await userEvent.type(screen.getByPlaceholderText('John Smith'), ' Doe');
+        await send(3);
+
+        const [first, retry, edited] = serviceRequestsAPI.create.mock.calls.map(([body]) => body.idempotency_key);
+        expect(first.length).toBeGreaterThanOrEqual(16); // the server refuses shorter keys
+        expect(retry).toBe(first);
+        expect(edited).not.toBe(first);
     });
 });

@@ -289,8 +289,8 @@ func TestServiceRequestBidding_AwardErrors(t *testing.T) {
 	}
 
 	expectStatus(t, award(t, token, bid), http.StatusOK, "award")
-	if status := award(t, token, bid); status != http.StatusConflict {
-		t.Errorf("awarding twice: expected 409, got %d", status)
+	if status := award(t, token, bid); status != http.StatusOK {
+		t.Errorf("choosing the same offer again: expected 200, got %d", status)
 	}
 
 	var jobs int

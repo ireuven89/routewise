@@ -15,6 +15,10 @@ var (
 	ErrServiceRequestNotOpen  = errors.New("service request is not open")
 	ErrBidLocked              = errors.New("bid can no longer be modified")
 	ErrBidNotFound            = errors.New("bid not found")
+	// ErrProviderNotCancelled: a request can only be reopened after the provider cancelled.
+	ErrProviderNotCancelled = errors.New("the provider has not cancelled")
+	// ErrIdempotencyKeyTaken: the key belongs to another customer's request.
+	ErrIdempotencyKeyTaken = errors.New("idempotency key was used for a different request")
 )
 
 type ServiceRequestRepository struct {
@@ -44,40 +48,55 @@ type MatchedOrg struct {
 	Phone string
 }
 
-func (r *ServiceRequestRepository) Create(ctx context.Context, sr *models.ServiceRequest) error {
+// Create inserts sr. false means it was already sent under the same idempotency key: sr is then
+// the original request.
+func (r *ServiceRequestRepository) Create(ctx context.Context, sr *models.ServiceRequest) (bool, error) {
 	query := `
 		INSERT INTO service_requests
 			(access_token, service_type, description, customer_name, customer_phone,
-			 latitude, longitude, address, preferred_time, status, language, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, NOW(), NOW())
+			 latitude, longitude, address, preferred_time, status, language, idempotency_key, created_at, updated_at)
+		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, NOW(), NOW())
+		ON CONFLICT (idempotency_key) DO NOTHING
 		RETURNING id, created_at, updated_at
 	`
-	return r.db.QueryRowContext(ctx, query,
+	err := r.db.QueryRowContext(ctx, query,
 		sr.AccessToken, sr.ServiceType, sr.Description, sr.CustomerName, sr.CustomerPhone,
-		sr.Latitude, sr.Longitude, sr.Address, sr.PreferredTime, sr.Status, sr.Language,
+		sr.Latitude, sr.Longitude, sr.Address, sr.PreferredTime, sr.Status, sr.Language, sr.IdempotencyKey,
 	).Scan(&sr.ID, &sr.CreatedAt, &sr.UpdatedAt)
+	if !errors.Is(err, sql.ErrNoRows) || sr.IdempotencyKey == nil {
+		return err == nil, err
+	}
+
+	original, err := r.scanServiceRequest(r.db.QueryRowContext(ctx, serviceRequestSelect+` WHERE sr.idempotency_key = $1`, *sr.IdempotencyKey))
+	if err != nil {
+		return false, err
+	}
+	// The answer carries the access token, so never hand it to somebody else.
+	if original.CustomerPhone != sr.CustomerPhone {
+		return false, ErrIdempotencyKeyTaken
+	}
+	*sr = *original
+	return false, nil
 }
 
+// serviceRequestSelect reports an awarded request whose job the business cancelled or deleted
+// as provider_cancelled.
+const serviceRequestSelect = `
+	SELECT sr.id, sr.access_token, sr.service_type, sr.description, sr.customer_name, sr.customer_phone,
+	       sr.latitude, sr.longitude, sr.address, sr.preferred_time,
+	       CASE WHEN sr.status = 'awarded' AND (sr.provider_cancelled_at IS NOT NULL OR j.status = 'cancelled')
+	            THEN 'provider_cancelled' ELSE sr.status END,
+	       sr.awarded_bid_id, sr.created_at, sr.updated_at, sr.language
+	FROM service_requests sr
+	LEFT JOIN jobs j ON j.id = sr.job_id
+`
+
 func (r *ServiceRequestRepository) FindByToken(ctx context.Context, token string) (*models.ServiceRequest, error) {
-	query := `
-		SELECT id, access_token, service_type, description, customer_name, customer_phone,
-		       latitude, longitude, address, preferred_time, status, awarded_bid_id,
-		       created_at, updated_at, language
-		FROM service_requests
-		WHERE access_token = $1
-	`
-	return r.scanServiceRequest(r.db.QueryRowContext(ctx, query, token))
+	return r.scanServiceRequest(r.db.QueryRowContext(ctx, serviceRequestSelect+` WHERE sr.access_token = $1`, token))
 }
 
 func (r *ServiceRequestRepository) FindByID(ctx context.Context, id uint) (*models.ServiceRequest, error) {
-	query := `
-		SELECT id, access_token, service_type, description, customer_name, customer_phone,
-		       latitude, longitude, address, preferred_time, status, awarded_bid_id,
-		       created_at, updated_at, language
-		FROM service_requests
-		WHERE id = $1
-	`
-	return r.scanServiceRequest(r.db.QueryRowContext(ctx, query, id))
+	return r.scanServiceRequest(r.db.QueryRowContext(ctx, serviceRequestSelect+` WHERE sr.id = $1`, id))
 }
 
 func (r *ServiceRequestRepository) scanServiceRequest(row *sql.Row) (*models.ServiceRequest, error) {
@@ -163,6 +182,7 @@ func (r *ServiceRequestRepository) FindOpenRequestsForOrg(ctx context.Context, o
 		JOIN organizations o ON o.id = $1
 		LEFT JOIN service_request_bids b ON b.service_request_id = sr.id AND b.organization_id = $1
 		WHERE sr.status = 'open'
+		  AND b.status IS DISTINCT FROM 'withdrawn' -- this business already cancelled on the customer
 		  AND sr.service_type = o.industry
 		  AND o.latitude IS NOT NULL AND o.longitude IS NOT NULL
 		  AND (6371 * acos(
@@ -238,17 +258,28 @@ func (r *ServiceRequestRepository) FindOpenRequestsForOrg(ctx context.Context, o
 // the last 30 days, newest first. The customer's details leave the database only for wins.
 func (r *ServiceRequestRepository) ListResultsForOrg(ctx context.Context, orgID uint) ([]*models.LeadResult, error) {
 	rows, err := r.db.QueryContext(ctx, `
-		SELECT sr.id, sr.service_type, COALESCE(sr.description, ''), COALESCE(sr.address, ''), sr.preferred_time,
-		       b.status = 'awarded', b.price, b.status <> 'awarded' OR b.result_seen_at IS NOT NULL AS seen, b.updated_at,
-		       CASE WHEN b.status = 'awarded' THEN sr.customer_name ELSE '' END,
-		       CASE WHEN b.status = 'awarded' THEN sr.customer_phone ELSE '' END,
-		       CASE WHEN b.status = 'awarded' THEN sr.job_id END
-		FROM service_request_bids b
-		JOIN service_requests sr ON sr.id = b.service_request_id
-		WHERE b.organization_id = $1
-		  AND b.status IN ('awarded', 'rejected')
-		  AND ((b.status = 'awarded' AND b.result_seen_at IS NULL) OR b.updated_at > NOW() - INTERVAL '30 days')
-		ORDER BY seen, b.updated_at DESC, b.id DESC
+		SELECT id, service_type, description, address, preferred_time,
+		       outcome = 'won', outcome, price, outcome <> 'won' OR result_seen_at IS NOT NULL AS seen, decided_at,
+		       CASE WHEN outcome = 'won' THEN customer_name ELSE '' END,
+		       CASE WHEN outcome = 'won' THEN customer_phone ELSE '' END,
+		       CASE WHEN outcome = 'won' THEN job_id END
+		FROM (
+			SELECT sr.id, sr.service_type, COALESCE(sr.description, '') AS description, COALESCE(sr.address, '') AS address,
+			       sr.preferred_time, sr.customer_name, sr.customer_phone, sr.job_id,
+			       b.id AS bid_id, b.price, b.result_seen_at, b.updated_at AS decided_at,
+			       CASE
+			           WHEN b.status = 'rejected' THEN 'not_chosen'
+			           WHEN b.status = 'closed' THEN 'customer_cancelled'
+			           WHEN b.status = 'withdrawn' OR sr.provider_cancelled_at IS NOT NULL OR j.status = 'cancelled' THEN 'cancelled_by_us'
+			           ELSE 'won'
+			       END AS outcome
+			FROM service_request_bids b
+			JOIN service_requests sr ON sr.id = b.service_request_id
+			LEFT JOIN jobs j ON j.id = sr.job_id
+			WHERE b.organization_id = $1 AND b.status IN ('awarded', 'rejected', 'withdrawn', 'closed')
+		) results
+		WHERE (outcome = 'won' AND result_seen_at IS NULL) OR decided_at > NOW() - INTERVAL '30 days'
+		ORDER BY seen, decided_at DESC, bid_id DESC
 		LIMIT 50`, orgID)
 	if err != nil {
 		return nil, err
@@ -262,7 +293,7 @@ func (r *ServiceRequestRepository) ListResultsForOrg(ctx context.Context, orgID 
 		var jobID sql.NullInt64
 		if err := rows.Scan(
 			&l.RequestID, &l.ServiceType, &l.Description, &l.Address, &preferredTime,
-			&l.Won, &l.Price, &l.Seen, &l.DecidedAt, &l.CustomerName, &l.CustomerPhone, &jobID,
+			&l.Won, &l.Outcome, &l.Price, &l.Seen, &l.DecidedAt, &l.CustomerName, &l.CustomerPhone, &jobID,
 		); err != nil {
 			return nil, err
 		}
@@ -294,16 +325,19 @@ func (r *ServiceRequestRepository) AcknowledgeWin(ctx context.Context, orgID, re
 	return nil
 }
 
-// UpsertBid inserts a new bid, or updates the org's existing bid if it's still 'submitted'.
-// The ON CONFLICT ... WHERE clause means an attempt to update an already-awarded/rejected
-// bid returns zero rows from RETURNING, surfaced here as ErrBidLocked.
+// UpsertBid inserts a new bid, or updates the org's existing one while it can still change
+// (submitted, or expired because the request was reopened). It locks the request against a
+// simultaneous award or cancellation; no row back means it's too late, surfaced as ErrBidLocked.
 func (r *ServiceRequestRepository) UpsertBid(ctx context.Context, bid *models.ServiceRequestBid) error {
 	query := `
 		INSERT INTO service_request_bids (service_request_id, organization_id, price, eta_minutes, message, status, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, 'submitted', NOW(), NOW())
+		SELECT sr.id, $2::int, $3::numeric, $4::int, $5::text, 'submitted', NOW(), NOW()
+		FROM service_requests sr WHERE sr.id = $1 AND sr.status = 'open'
+		FOR SHARE
 		ON CONFLICT (service_request_id, organization_id) DO UPDATE
-		SET price = EXCLUDED.price, eta_minutes = EXCLUDED.eta_minutes, message = EXCLUDED.message, updated_at = NOW()
-		WHERE service_request_bids.status = 'submitted'
+		SET price = EXCLUDED.price, eta_minutes = EXCLUDED.eta_minutes, message = EXCLUDED.message,
+		    status = 'submitted', updated_at = NOW()
+		WHERE service_request_bids.status IN ('submitted', 'expired')
 		RETURNING id, status, created_at, updated_at
 	`
 	err := r.db.QueryRowContext(ctx, query,
@@ -322,7 +356,7 @@ func (r *ServiceRequestRepository) ListBidsForRequest(ctx context.Context, reque
 		       ` + organizationBadgeSQL + `
 		FROM service_request_bids b
 		JOIN organizations o ON o.id = b.organization_id
-		WHERE b.service_request_id = $1
+		WHERE b.service_request_id = $1 AND b.status IN ('submitted', 'awarded', 'rejected')
 		ORDER BY b.price ASC
 	`
 	rows, err := r.db.QueryContext(ctx, query, requestID)
@@ -378,7 +412,7 @@ func (r *ServiceRequestRepository) AwardBid(ctx context.Context, sr *models.Serv
 	var price float64
 	var eta sql.NullInt64
 	err = tx.QueryRowContext(ctx,
-		`SELECT organization_id, price, eta_minutes FROM service_request_bids WHERE id = $1 AND service_request_id = $2`,
+		`SELECT organization_id, price, eta_minutes FROM service_request_bids WHERE id = $1 AND service_request_id = $2 AND status = 'submitted'`,
 		bidID, sr.ID,
 	).Scan(&res.WinnerOrgID, &price, &eta)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -471,6 +505,109 @@ func (r *ServiceRequestRepository) AwardBid(ctx context.Context, sr *models.Serv
 		return nil, err
 	}
 	return res, nil
+}
+
+// CancelByCustomer closes a request nobody was chosen for yet. Repeating it changes nothing.
+func (r *ServiceRequestRepository) CancelByCustomer(ctx context.Context, requestID uint) error {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	var status models.ServiceRequestStatus
+	if err := tx.QueryRowContext(ctx, `SELECT status FROM service_requests WHERE id = $1 FOR UPDATE`, requestID).Scan(&status); err != nil {
+		return err
+	}
+	if status == models.ServiceRequestStatusCancelled {
+		return nil
+	}
+	if status != models.ServiceRequestStatusOpen {
+		return ErrServiceRequestNotOpen
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE service_requests SET status = 'cancelled', updated_at = NOW() WHERE id = $1`, requestID); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE service_request_bids SET status = 'closed', updated_at = NOW()
+		WHERE service_request_id = $1 AND status = 'submitted'`, requestID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+// Reopen puts a request back in front of providers after the chosen one cancelled. That
+// business can't offer again or bring its job back; the others may send a new offer. false means
+// the request was already open (a repeated click).
+func (r *ServiceRequestRepository) Reopen(ctx context.Context, requestID uint) (bool, error) {
+	tx, err := r.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+
+	var status models.ServiceRequestStatus
+	var jobID sql.NullInt64
+	var jobDeleted bool
+	if err := tx.QueryRowContext(ctx,
+		`SELECT status, job_id, provider_cancelled_at IS NOT NULL FROM service_requests WHERE id = $1 FOR UPDATE`, requestID,
+	).Scan(&status, &jobID, &jobDeleted); err != nil {
+		return false, err
+	}
+	if status == models.ServiceRequestStatusOpen {
+		return false, nil
+	}
+	if status != models.ServiceRequestStatusAwarded {
+		return false, ErrProviderNotCancelled
+	}
+	if !jobDeleted {
+		// Marking the job itself settles the race with the business bringing it back.
+		res, err := tx.ExecContext(ctx,
+			`UPDATE jobs SET customer_released_at = NOW() WHERE id = $1 AND status = 'cancelled'`, jobID)
+		if err != nil {
+			return false, err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return false, err
+		} else if n == 0 {
+			return false, ErrProviderNotCancelled
+		}
+	}
+
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE service_request_bids
+		SET status = CASE status WHEN 'awarded' THEN 'withdrawn' ELSE 'expired' END, updated_at = NOW()
+		WHERE service_request_id = $1 AND status IN ('awarded', 'rejected')`, requestID); err != nil {
+		return false, err
+	}
+	// A preferred time that has passed would schedule the next job in the past.
+	if _, err := tx.ExecContext(ctx, `
+		UPDATE service_requests
+		SET status = 'open', awarded_bid_id = NULL, job_id = NULL, provider_cancelled_at = NULL, updated_at = NOW(),
+		    preferred_time = CASE WHEN preferred_time > $2 THEN preferred_time END
+		WHERE id = $1`, requestID, time.Now().UTC()); err != nil {
+		return false, err
+	}
+	return true, tx.Commit()
+}
+
+// OrgsThatCancelled lists the businesses that won this request and then cancelled.
+func (r *ServiceRequestRepository) OrgsThatCancelled(ctx context.Context, requestID uint) (map[uint]bool, error) {
+	rows, err := r.db.QueryContext(ctx,
+		`SELECT organization_id FROM service_request_bids WHERE service_request_id = $1 AND status = 'withdrawn'`, requestID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	orgs := map[uint]bool{}
+	for rows.Next() {
+		var id uint
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		orgs[id] = true
+	}
+	return orgs, rows.Err()
 }
 
 // awardedJobScheduledAt uses the customer's preferred time when they gave one, otherwise

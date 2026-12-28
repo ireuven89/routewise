@@ -8,6 +8,9 @@ const (
 	ServiceRequestStatusOpen      ServiceRequestStatus = "open"
 	ServiceRequestStatusAwarded   ServiceRequestStatus = "awarded"
 	ServiceRequestStatusCancelled ServiceRequestStatus = "cancelled"
+	// The chosen business cancelled or deleted the job. Worked out when reading; the row stays
+	// "awarded" until the customer reopens the request.
+	ServiceRequestStatusProviderCancelled ServiceRequestStatus = "provider_cancelled"
 )
 
 type BidStatus string
@@ -16,6 +19,9 @@ const (
 	BidStatusSubmitted BidStatus = "submitted"
 	BidStatusAwarded   BidStatus = "awarded"
 	BidStatusRejected  BidStatus = "rejected"
+	BidStatusWithdrawn BidStatus = "withdrawn" // won, then the business cancelled the job
+	BidStatusExpired   BidStatus = "expired"   // not chosen, then the request was reopened: may offer again
+	BidStatusClosed    BidStatus = "closed"    // the customer cancelled the request
 )
 
 // NotificationKind identifies which message in the smart-dispatching flow a
@@ -24,6 +30,7 @@ type NotificationKind string
 
 const (
 	NotificationKindNewLead           NotificationKind = "new_lead"           // whatsapp -> org
+	NotificationKindLeadReopened      NotificationKind = "lead_reopened"      // whatsapp -> org
 	NotificationKindBidAwarded        NotificationKind = "bid_awarded"        // whatsapp -> winning org
 	NotificationKindBidRejected       NotificationKind = "bid_rejected"       // whatsapp -> losing orgs
 	NotificationKindTrackingLink      NotificationKind = "tracking_link"      // sms -> customer
@@ -45,6 +52,14 @@ const (
 	LanguageEnglish = "en"
 )
 
+// How a lead ended for a business that made an offer.
+const (
+	LeadWon               = "won"
+	LeadNotChosen         = "not_chosen"
+	LeadCancelledByUs     = "cancelled_by_us"
+	LeadCustomerCancelled = "customer_cancelled"
+)
+
 // LeadResult is a decided lead as the bidding organization sees it. Customer details and the
 // job are only set when the organization won.
 type LeadResult struct {
@@ -53,7 +68,8 @@ type LeadResult struct {
 	Description   string     `json:"description"`
 	Address       string     `json:"address"`
 	PreferredTime *time.Time `json:"preferred_time,omitempty"`
-	Won           bool       `json:"won"`
+	Won           bool       `json:"won"` // still ours: chosen and not cancelled
+	Outcome       string     `json:"outcome"`
 	Price         float64    `json:"price"`
 	Seen          bool       `json:"seen"`
 	DecidedAt     time.Time  `json:"decided_at"`
@@ -65,21 +81,22 @@ type LeadResult struct {
 // ServiceRequest is a customer's job post from the public /find-service broadcast bidding
 // flow. It is not tied to any one organization until a bid is awarded.
 type ServiceRequest struct {
-	ID            uint                 `json:"id"`
-	AccessToken   string               `json:"-"` // never serialized except once, explicitly, at creation
-	ServiceType   string               `json:"service_type"`
-	Description   string               `json:"description"`
-	CustomerName  string               `json:"customer_name,omitempty"`  // blanked in org-facing lead listings
-	CustomerPhone string               `json:"customer_phone,omitempty"` // blanked in org-facing lead listings
-	Latitude      float64              `json:"latitude"`
-	Longitude     float64              `json:"longitude"`
-	Address       string               `json:"address"`
-	PreferredTime *time.Time           `json:"preferred_time,omitempty"`
-	Language      string               `json:"-"`
-	Status        ServiceRequestStatus `json:"status"`
-	AwardedBidID  *uint                `json:"awarded_bid_id,omitempty"`
-	CreatedAt     time.Time            `json:"created_at"`
-	UpdatedAt     time.Time            `json:"updated_at"`
+	ID             uint                 `json:"id"`
+	AccessToken    string               `json:"-"` // never serialized except once, explicitly, at creation
+	ServiceType    string               `json:"service_type"`
+	Description    string               `json:"description"`
+	CustomerName   string               `json:"customer_name,omitempty"`  // blanked in org-facing lead listings
+	CustomerPhone  string               `json:"customer_phone,omitempty"` // blanked in org-facing lead listings
+	Latitude       float64              `json:"latitude"`
+	Longitude      float64              `json:"longitude"`
+	Address        string               `json:"address"`
+	PreferredTime  *time.Time           `json:"preferred_time,omitempty"`
+	Language       string               `json:"-"`
+	IdempotencyKey *string              `json:"-"`
+	Status         ServiceRequestStatus `json:"status"`
+	AwardedBidID   *uint                `json:"awarded_bid_id,omitempty"`
+	CreatedAt      time.Time            `json:"created_at"`
+	UpdatedAt      time.Time            `json:"updated_at"`
 }
 
 // ServiceRequestBid is a single organization's bid on a ServiceRequest.

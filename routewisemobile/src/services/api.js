@@ -152,6 +152,17 @@ export const publicApi = {
     const response = await api.post(`/public/service-requests/${token}/award`, { bid_id: bidId });
     return response.data;
   },
+
+  cancelRequest: async (token) => {
+    const response = await api.post(`/public/service-requests/${token}/cancel`);
+    return response.data;
+  },
+
+  // After the chosen provider cancelled: asks for new offers.
+  reopenRequest: async (token) => {
+    const response = await api.post(`/public/service-requests/${token}/reopen`);
+    return response.data;
+  },
 };
 
 const MODE_KEY = 'mode';

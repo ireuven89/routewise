@@ -21,17 +21,16 @@ const RequestTrackingScreen = ({ navigation, route }) => {
   const [bids, setBids] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  const [notFound, setNotFound] = useState(false);
   const [awardingId, setAwardingId] = useState(null);
+  const [changing, setChanging] = useState(false); // cancelling or reopening
 
   const load = useCallback(async () => {
     try {
       const data = await publicApi.getRequest(token);
       setRequest(data.request);
       setBids(data.bids || []);
-      setNotFound(false);
     } catch {
-      setNotFound(true);
+      // A failed refresh keeps what is on screen; with nothing loaded yet, "not found" shows.
     } finally {
       setLoading(false);
       setRefreshing(false);
@@ -40,9 +39,9 @@ const RequestTrackingScreen = ({ navigation, route }) => {
 
   useEffect(() => { load(); }, [load]);
 
-  // New offers arrive while the customer waits: poll only while the request is still open.
+  // New offers arrive while the customer waits, and a chosen provider may cancel.
   useEffect(() => {
-    if (request?.status !== 'open') return undefined;
+    if (request?.status !== 'open' && request?.status !== 'awarded') return undefined;
     const id = setInterval(load, POLL_INTERVAL_MS);
     return () => clearInterval(id);
   }, [request?.status, load]);
@@ -66,6 +65,28 @@ const RequestTrackingScreen = ({ navigation, route }) => {
     }
   };
 
+  const change = async (action, failedKey) => {
+    setChanging(true);
+    try {
+      await action(token);
+    } catch {
+      notify(t('common.error'), t(failedKey));
+    }
+    await load();
+    setChanging(false);
+  };
+
+  const handleCancel = async () => {
+    const ok = await confirm({
+      title: t('requestTracking.confirmCancelTitle'),
+      message: t('requestTracking.confirmCancel'),
+      confirmText: t('requestTracking.cancelRequest'),
+      cancelText: t('requestTracking.keepRequest'),
+    });
+    if (ok) await change(publicApi.cancelRequest, 'requestTracking.cancelFailed');
+  };
+
+  const isOver = request?.status === 'cancelled' || request?.status === 'provider_cancelled';
   const awardedBid = bids.find((b) => b.status === 'awarded');
 
   const renderBid = (bid) => {
@@ -116,7 +137,7 @@ const RequestTrackingScreen = ({ navigation, route }) => {
         <Text style={[shared.muted, { marginTop: 12 }]}>{t('requestTracking.loading')}</Text>
       </View>
     );
-  } else if (notFound || !request) {
+  } else if (!request) {
     body = (
       <View style={shared.center}>
         <Text style={shared.errorText}>{t('requestTracking.notFound')}</Text>
@@ -142,7 +163,26 @@ const RequestTrackingScreen = ({ navigation, route }) => {
           {request.description ? <Text style={[styles.message, rtl.text]}>{request.description}</Text> : null}
         </View>
 
-        {awardedBid ? (
+        {request.status === 'provider_cancelled' ? (
+          <View style={shared.card} testID="provider-cancelled">
+            <Text style={[styles.heading, rtl.text]}>
+              {awardedBid
+                ? t('requestTracking.providerCancelled', { name: awardedBid.organization_name })
+                : t('requestTracking.statusProviderCancelled')}
+            </Text>
+            <Text style={[styles.message, rtl.text]}>{t('requestTracking.providerCancelledHint')}</Text>
+            <TouchableOpacity
+              style={[shared.primaryButton, { marginTop: 12 }, changing && shared.disabled]}
+              onPress={() => change(publicApi.reopenRequest, 'requestTracking.reopenFailed')}
+              disabled={changing}
+              testID="reopen-request"
+            >
+              <Text style={shared.primaryButtonText}>{t('requestTracking.reopen')}</Text>
+            </TouchableOpacity>
+          </View>
+        ) : null}
+
+        {awardedBid && !isOver ? (
           <View style={styles.awardedBanner}>
             <Text style={[styles.awardedText, rtl.text]}>
               ✓ {t('requestTracking.awardedTo', { name: awardedBid.organization_name })}
@@ -150,6 +190,7 @@ const RequestTrackingScreen = ({ navigation, route }) => {
           </View>
         ) : null}
 
+        {isOver ? null : (<>
         <View style={[styles.rowBetween, rtl.row, { marginBottom: 8 }]}>
           <Text style={[styles.heading, rtl.text]}>{t('requestTracking.bidsHeading')} ({bids.length})</Text>
           <TouchableOpacity onPress={() => { setRefreshing(true); load(); }} testID="refresh">
@@ -160,6 +201,18 @@ const RequestTrackingScreen = ({ navigation, route }) => {
         {bids.length === 0
           ? <Text style={[shared.muted, { marginTop: 16 }]}>{t('requestTracking.noBidsYet')}</Text>
           : bids.map(renderBid)}
+        </>)}
+
+        {request.status === 'open' ? (
+          <TouchableOpacity
+            style={[shared.secondaryButton, { marginTop: 16 }, (changing || awardingId) && shared.disabled]}
+            onPress={handleCancel}
+            disabled={changing || !!awardingId}
+            testID="cancel-request"
+          >
+            <Text style={shared.secondaryButtonText}>{t('requestTracking.cancelRequest')}</Text>
+          </TouchableOpacity>
+        ) : null}
       </ScrollView>
     );
   }

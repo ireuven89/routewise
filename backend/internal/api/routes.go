@@ -31,6 +31,8 @@ func SetupRoutes(router *gin.Engine, h handlers.Handlers) {
 			public.POST("/service-requests", h.ServiceRequest.Create)
 			public.GET("/service-requests/:token", h.ServiceRequest.GetByToken)
 			public.POST("/service-requests/:token/award", h.ServiceRequest.Award)
+			public.POST("/service-requests/:token/cancel", h.ServiceRequest.Cancel)
+			public.POST("/service-requests/:token/reopen", h.ServiceRequest.Reopen)
 
 			// payment provider callbacks (verified by the provider's gateway implementation)
 			public.POST("/payments/webhooks/:provider", h.Payment.Webhook)

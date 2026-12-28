@@ -11,6 +11,8 @@ jest.mock('../api/client', () => ({
     serviceRequestsAPI: {
         getByToken: jest.fn(),
         awardBid: jest.fn(),
+        cancel: jest.fn(),
+        reopen: jest.fn(),
     },
 }));
 
@@ -228,5 +230,51 @@ describe('ServiceRequestTracking page', () => {
         await userEvent.click(screen.getByRole('button', { name: /Refresh/ }));
 
         await waitFor(() => expect(serviceRequestsAPI.getByToken).toHaveBeenCalledTimes(2));
+    });
+
+    it('lets the customer cancel while no provider was chosen', async () => {
+        serviceRequestsAPI.getByToken
+            .mockResolvedValueOnce({ data: { request: makeRequest(), bids: [makeBid()] } })
+            .mockResolvedValue({ data: { request: makeRequest({ status: 'cancelled' }), bids: [] } });
+        serviceRequestsAPI.cancel.mockResolvedValue({});
+        renderTracking();
+        await userEvent.click(await screen.findByRole('button', { name: 'Cancel request' }));
+
+        expect(await screen.findByText(/You cancelled this request/)).toBeInTheDocument();
+        expect(serviceRequestsAPI.cancel).toHaveBeenCalledWith('tok-123');
+        expect(screen.queryByText('Offers received')).not.toBeInTheDocument();
+    });
+
+    it('does not cancel when the customer backs out, and says so when it fails', async () => {
+        serviceRequestsAPI.getByToken.mockResolvedValue({ data: { request: makeRequest(), bids: [] } });
+        serviceRequestsAPI.cancel.mockRejectedValue(new Error('offline'));
+        window.confirm.mockReturnValueOnce(false);
+        renderTracking();
+        await userEvent.click(await screen.findByRole('button', { name: 'Cancel request' }));
+        expect(serviceRequestsAPI.cancel).not.toHaveBeenCalled();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Cancel request' }));
+        await waitFor(() => expect(window.alert).toHaveBeenCalledWith('Could not cancel. Please try again.'));
+    });
+
+    it('cannot be cancelled once a provider was chosen', async () => {
+        serviceRequestsAPI.getByToken.mockResolvedValue({ data: { request: makeRequest({ status: 'awarded' }), bids: [makeBid({ status: 'awarded' })] } });
+        renderTracking();
+        await screen.findByText(/You selected Cool Air Co/);
+        expect(screen.queryByRole('button', { name: 'Cancel request' })).not.toBeInTheDocument();
+    });
+
+    it('says when the chosen provider cancelled and reopens the request', async () => {
+        serviceRequestsAPI.getByToken
+            .mockResolvedValueOnce({ data: { request: makeRequest({ status: 'provider_cancelled' }), bids: [makeBid({ status: 'awarded' })] } })
+            .mockResolvedValue({ data: { request: makeRequest(), bids: [] } });
+        serviceRequestsAPI.reopen.mockResolvedValue({});
+        renderTracking();
+        expect(await screen.findByText('Cool Air Co cancelled')).toBeInTheDocument();
+        expect(screen.queryByText(/You selected/)).not.toBeInTheDocument();
+
+        await userEvent.click(screen.getByRole('button', { name: 'Get new offers' }));
+        expect(await screen.findByText('Waiting for offers')).toBeInTheDocument();
+        expect(serviceRequestsAPI.reopen).toHaveBeenCalledWith('tok-123');
     });
 });

@@ -38,6 +38,7 @@ type Job struct {
 	DurationMinutes int        `json:"duration_minutes" gorm:"default:60"`
 	Price           *float64   `json:"price"`
 	Metadata        JSON       `json:"metadata" gorm:"type:jsonb"`
+	IdempotencyKey  *string    `json:"-"`
 	CreatedAt       time.Time  `json:"created_at"`
 	UpdatedAt       time.Time  `json:"updated_at"`
 	Customer        Customer   `json:"customer" gorm:"foreignKey:CustomerID"`

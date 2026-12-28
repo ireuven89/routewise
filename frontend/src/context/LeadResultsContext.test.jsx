@@ -17,7 +17,7 @@ jest.mock('./AuthContext', () => ({
 }));
 
 const result = (overrides = {}) => ({
-    request_id: 5, service_type: 'hvac', address: 'Herzl 1', price: 350, won: true, seen: false,
+    request_id: 5, service_type: 'hvac', address: 'Herzl 1', price: 350, won: true, outcome: 'won', seen: false,
     customer_name: 'Dana', customer_phone: '+972501234567', job_id: 9, decided_at: '2026-12-28T10:00:00Z', ...overrides,
 });
 const answer = (...results) => ({ data: { results } });
@@ -77,7 +77,7 @@ it('keeps the alert when saving "Got it" fails', async () => {
 });
 
 it('shows a lead that went to someone else as not chosen, without an alert', async () => {
-    leadsAPI.getResults.mockResolvedValue(answer(result({ won: false, seen: true, customer_name: undefined, job_id: undefined })));
+    leadsAPI.getResults.mockResolvedValue(answer(result({ won: false, outcome: 'not_chosen', seen: true, customer_name: undefined, job_id: undefined })));
     show();
     expect(await screen.findByTestId('result-5')).toHaveTextContent('Not chosen');
     expect(screen.queryByTestId('won-leads')).not.toBeInTheDocument();
@@ -111,4 +111,14 @@ it.each([
     show(path);
     await act(async () => {});
     expect(leadsAPI.getResults).not.toHaveBeenCalled();
+});
+
+it.each([
+    ['cancelled_by_us', 'You cancelled'],
+    ['customer_cancelled', 'Customer cancelled'],
+])('lists a lead that ended as %s without an alert', async (outcome, label) => {
+    leadsAPI.getResults.mockResolvedValue(answer(result({ won: false, outcome, seen: true, job_id: undefined })));
+    show();
+    expect(await screen.findByTestId('result-5')).toHaveTextContent(label);
+    expect(screen.queryByTestId('won-leads')).not.toBeInTheDocument();
 });

@@ -11,7 +11,7 @@ import { industryLabels } from '../utils/industry';
 import Layout from '../components/Layout';
 import { ListSkeleton } from '../components/Skeleton';
 import { useLanguage } from '../context/LanguageContext';
-import { useOnNewWin } from '../context/LeadResultsContext';
+import { useLeadResults, useOnNewWin } from '../context/LeadResultsContext';
 import { useAuth } from '../context/AuthContext';
 import JobModal from '../components/JobModal';
 import { Badge, Button, Card, EmptyState, ErrorState, Menu, PageHeader, Phone, SearchInput, StatusChip, useFeedback } from '../components/ui';
@@ -115,6 +115,7 @@ const Jobs = () => {
     };
 
     useOnNewWin(loadData);
+    const { refresh: refreshLeadResults } = useLeadResults();
 
     const retry = () => {
         setLoading(true);
@@ -168,6 +169,7 @@ const Jobs = () => {
         setBusyJobId(jobId);
         try {
             await jobsAPI.updateStatus(jobId, status);
+            refreshLeadResults(); // cancelling a won job turns its alert off
             await loadData();
         } catch (error) {
             console.error('Failed to update status:', error);
@@ -179,18 +181,25 @@ const Jobs = () => {
         }
     };
 
+    // A job won on RouteWise: the customer sees it when the business drops it.
+    const customerIsWaiting = (jobId) => {
+        const job = jobs.find((j) => j.id === jobId);
+        return job?.metadata?.source === 'service_request' && !isClosed(job);
+    };
+
     const handleCancelJob = async (jobId) => {
-        const ok = await confirm(t('jobs.cancelConfirm'), {
+        const ok = await confirm(t(customerIsWaiting(jobId) ? 'jobs.cancelConfirmWon' : 'jobs.cancelConfirm'), {
             danger: true, confirmLabel: t('jobs.cancelJob'), cancelLabel: t('jobs.keepJob'),
         });
         if (ok) await handleUpdateStatus(jobId, 'cancelled');
     };
 
     const handleDeleteJob = async (jobId) => {
-        const ok = await confirm(t('jobs.deleteConfirm'), { danger: true, confirmLabel: t('jobs.delete') });
+        const ok = await confirm(t(customerIsWaiting(jobId) ? 'jobs.deleteConfirmWon' : 'jobs.deleteConfirm'), { danger: true, confirmLabel: t('jobs.delete') });
         if (!ok) return;
         try {
             await jobsAPI.delete(jobId);
+            refreshLeadResults();
             await loadData();
             notify.success(t('jobs.deleted'));
         } catch (error) {

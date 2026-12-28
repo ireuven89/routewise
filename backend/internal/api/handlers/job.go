@@ -10,6 +10,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/ireuven89/routewise/internal/api/middleware"
 	"github.com/ireuven89/routewise/internal/models"
+	"github.com/ireuven89/routewise/internal/repository"
 	"github.com/ireuven89/routewise/internal/service"
 )
 
@@ -23,6 +24,8 @@ func NewJobHandler(svc service.JobService) *JobHandler {
 
 // --- Request DTOs ---
 
+const jobReleasedMessage = "The customer reopened this request"
+
 type CreateJobRequest struct {
 	CustomerID      uint        `json:"customer_id" binding:"required"`
 	TechnicianID    *uint       `json:"technician_id"`
@@ -32,6 +35,8 @@ type CreateJobRequest struct {
 	DurationMinutes int         `json:"duration_minutes"`
 	Price           *float64    `json:"price"`
 	Metadata        models.JSON `json:"metadata"`
+	// Same key, same job: a retry returns the first one.
+	IdempotencyKey string `json:"idempotency_key" binding:"max=100"`
 }
 
 type UpdateJobRequest struct {
@@ -123,6 +128,7 @@ func (h *JobHandler) Create(c *gin.Context) {
 		DurationMinutes: req.DurationMinutes,
 		Price:           req.Price,
 		Metadata:        req.Metadata,
+		IdempotencyKey:  req.IdempotencyKey,
 	})
 	if err != nil {
 		if invalidTechnician(c, err) {
@@ -219,6 +225,10 @@ func (h *JobHandler) Update(c *gin.Context) {
 			c.JSON(http.StatusNotFound, gin.H{"error": "Job not found"})
 			return
 		}
+		if errors.Is(err, repository.ErrJobReleased) {
+			c.JSON(http.StatusConflict, gin.H{"error": jobReleasedMessage})
+			return
+		}
 		sentry.CaptureException(err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "Failed to update job"})
 		return
@@ -285,6 +295,8 @@ func (h *JobHandler) UpdateStatus(c *gin.Context) {
 			c.JSON(http.StatusConflict, gin.H{"error": "Accept the job first"})
 		case errors.Is(err, service.ErrInvalidTransition):
 			c.JSON(http.StatusConflict, gin.H{"error": "Job status does not allow this change"})
+		case errors.Is(err, repository.ErrJobReleased):
+			c.JSON(http.StatusConflict, gin.H{"error": jobReleasedMessage})
 		case errors.Is(err, service.ErrNoTechnician):
 			c.JSON(http.StatusConflict, gin.H{"error": "Assign a technician first"})
 		default:

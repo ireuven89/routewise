@@ -1,6 +1,7 @@
 package handlers
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/getsentry/sentry-go"
 	"github.com/gin-gonic/gin"
+	"github.com/ireuven89/routewise/internal/models"
 	"github.com/ireuven89/routewise/internal/repository"
 	"github.com/ireuven89/routewise/internal/service"
 )
@@ -32,6 +34,9 @@ type createServiceRequestRequest struct {
 	Address       string     `json:"address"`
 	PreferredTime *time.Time `json:"preferred_time"`
 	Language      string     `json:"language"`
+	// Optional: the form's key for this exact request, so a retry doesn't post it twice. Long
+	// enough that two customers can't pick the same one by accident.
+	IdempotencyKey string `json:"idempotency_key" binding:"omitempty,min=16,max=100"`
 }
 
 // Create handles POST /api/v1/public/service-requests (public, no auth).
@@ -43,19 +48,24 @@ func (h *ServiceRequestHandler) Create(c *gin.Context) {
 	}
 
 	sr, err := h.service.CreateRequest(c.Request.Context(), service.CreateServiceRequestInput{
-		ServiceType:   req.ServiceType,
-		Description:   req.Description,
-		CustomerName:  req.CustomerName,
-		CustomerPhone: req.CustomerPhone,
-		Latitude:      req.Latitude,
-		Longitude:     req.Longitude,
-		Address:       req.Address,
-		PreferredTime: req.PreferredTime,
-		Language:      req.Language,
+		ServiceType:    req.ServiceType,
+		Description:    req.Description,
+		CustomerName:   req.CustomerName,
+		CustomerPhone:  req.CustomerPhone,
+		Latitude:       req.Latitude,
+		Longitude:      req.Longitude,
+		Address:        req.Address,
+		PreferredTime:  req.PreferredTime,
+		Language:       req.Language,
+		IdempotencyKey: req.IdempotencyKey,
 	})
 	if err != nil {
 		if errors.Is(err, service.ErrServiceRequestValidation) {
 			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
+		if errors.Is(err, repository.ErrIdempotencyKeyTaken) {
+			c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
 			return
 		}
 		sentry.CaptureException(err)
@@ -118,6 +128,32 @@ func (h *ServiceRequestHandler) Award(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"request": sr})
+}
+
+// Cancel handles POST /api/v1/public/service-requests/:token/cancel (public, no auth).
+func (h *ServiceRequestHandler) Cancel(c *gin.Context) {
+	h.changeRequest(c, h.service.CancelRequest)
+}
+
+// Reopen handles POST /api/v1/public/service-requests/:token/reopen (public, no auth): new
+// offers after the chosen provider cancelled.
+func (h *ServiceRequestHandler) Reopen(c *gin.Context) {
+	h.changeRequest(c, h.service.ReopenRequest)
+}
+
+func (h *ServiceRequestHandler) changeRequest(c *gin.Context, change func(context.Context, string) (*models.ServiceRequest, error)) {
+	sr, err := change(c.Request.Context(), c.Param("token"))
+	switch {
+	case errors.Is(err, repository.ErrServiceRequestNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "not found"})
+	case errors.Is(err, repository.ErrServiceRequestNotOpen), errors.Is(err, repository.ErrProviderNotCancelled):
+		c.JSON(http.StatusConflict, gin.H{"error": err.Error()})
+	case err != nil:
+		sentry.CaptureException(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update service request"})
+	default:
+		c.JSON(http.StatusOK, gin.H{"request": sr})
+	}
 }
 
 // ListLeads handles GET /api/v1/leads (protected, org-scoped).

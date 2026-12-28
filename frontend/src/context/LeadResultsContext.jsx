@@ -11,7 +11,7 @@ const PUBLIC_PATHS = /^\/(login|register|find-service)(\/|$)/;
 
 // results: decided leads (won or not chosen). wins: the won ones nobody acknowledged yet.
 // newWins grows each time a win arrives while the app is open (see useOnNewWin).
-const LeadResultsContext = createContext({ results: [], wins: [], newWins: 0, acknowledge: async () => {} });
+const LeadResultsContext = createContext({ results: [], wins: [], newWins: 0, acknowledge: async () => {}, refresh: async () => {} });
 
 const isNewWin = (r) => r.won && !r.seen;
 
@@ -58,8 +58,8 @@ export const LeadResultsProvider = ({ children }) => {
     }, []);
 
     const value = useMemo(
-        () => ({ results, wins: results.filter(isNewWin), newWins, acknowledge }),
-        [results, newWins, acknowledge],
+        () => ({ results, wins: results.filter(isNewWin), newWins, acknowledge, refresh: load }),
+        [results, newWins, acknowledge, load],
     );
     return <LeadResultsContext.Provider value={value}>{children}</LeadResultsContext.Provider>;
 };

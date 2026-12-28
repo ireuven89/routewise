@@ -75,6 +75,7 @@ describe('PostJobScreen', () => {
       customer_name: 'Dana Cohen',
       customer_phone: '+972501234567',
       language: 'en',
+      idempotency_key: expect.any(String),
     });
     expect(storage.addMyRequest).toHaveBeenCalledWith(expect.objectContaining({
       token: 'tok-abc',

@@ -2,6 +2,7 @@ import { useCallback, useState } from 'react';
 import { addHours, format, startOfHour } from 'date-fns';
 import { serviceCallsAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
+import useSubmitKey from '../hooks/useSubmitKey';
 import useGoogleMapsKey from '../hooks/useGoogleMapsKey';
 import { DEFAULT_COUNTRY_CODE, formatPhone } from '../utils/phone';
 import GooglePlacesAutocomplete from './GooglePlacesAutocomplete';
@@ -10,6 +11,7 @@ import { Alert, Button, Field, Input, Modal, PhoneInput, Select, Textarea } from
 // One form for a phone call: finds or creates the customer and schedules the job.
 const ServiceCallModal = ({ workers, onSuccess, onClose }) => {
     const { t } = useLanguage();
+    const submitKey = useSubmitKey();
     const googleMapsKey = useGoogleMapsKey();
 
     const [formData, setFormData] = useState(() => ({
@@ -64,7 +66,7 @@ const ServiceCallModal = ({ workers, onSuccess, onClose }) => {
         setSubmitting(true);
         setFailed(false);
         try {
-            const res = await serviceCallsAPI.create({
+            const payload = {
                 customer: {
                     name: formData.customerName.trim(),
                     // Same +972… format customers are saved in, so an existing customer is found by phone.
@@ -85,7 +87,8 @@ const ServiceCallModal = ({ workers, onSuccess, onClose }) => {
                     status: 'scheduled',
                 },
                 technician_id: formData.technicianId ? Number(formData.technicianId) : null,
-            });
+            };
+            const res = await serviceCallsAPI.create({ ...payload, idempotency_key: submitKey(payload) });
             onSuccess(res.data);
         } catch (err) {
             console.error('Failed to create service call:', err);

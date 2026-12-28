@@ -85,6 +85,7 @@ export const requestStatusColor = (status) => {
     case 'awarded':
       return colors.success;
     case 'cancelled':
+    case 'provider_cancelled':
       return colors.textSecondary;
     default:
       return colors.warning;
@@ -97,6 +98,8 @@ export const requestStatusKey = (status) => {
       return 'requestTracking.statusAwarded';
     case 'cancelled':
       return 'requestTracking.statusCancelled';
+    case 'provider_cancelled':
+      return 'requestTracking.statusProviderCancelled';
     default:
       return 'requestTracking.statusOpen';
   }

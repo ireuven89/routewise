@@ -21,7 +21,9 @@ const BidForm = ({ leadId, myBid, onSubmitted }) => {
     const [submitting, setSubmitting] = useState(false);
     const [failed, setFailed] = useState(false);
 
-    const locked = myBid && myBid.status !== 'submitted';
+    const locked = myBid && !['submitted', 'expired'].includes(myBid.status);
+    // The provider the customer chose cancelled, so they are asking everyone else again.
+    const reopened = myBid?.status === 'expired';
 
     const handleSubmit = async (e) => {
         e.preventDefault();
@@ -60,6 +62,7 @@ const BidForm = ({ leadId, myBid, onSubmitted }) => {
     return (
         <form onSubmit={handleSubmit} noValidate className="mt-4 pt-4 border-t border-gray-100 space-y-3">
             <h3 className="text-sm font-semibold text-gray-900">{t('leads.yourBid')}</h3>
+            {reopened && <Alert tone="info">{t('leads.reopenedHint')}</Alert>}
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <Field label={t('leads.priceLabel')}>
                     <Input type="number" inputMode="decimal" min="0" value={price} onChange={(e) => setPrice(e.target.value)}
@@ -75,7 +78,7 @@ const BidForm = ({ leadId, myBid, onSubmitted }) => {
             </Field>
             {failed && <Alert>{t('leads.bidError')}</Alert>}
             <Button type="submit" disabled={!price} loading={submitting} className="w-full">
-                {submitting ? t('leads.submitting') : myBid ? t('leads.updateBid') : t('leads.submitBid')}
+                {submitting ? t('leads.submitting') : myBid && !reopened ? t('leads.updateBid') : t('leads.submitBid')}
             </Button>
         </form>
     );

@@ -6,6 +6,13 @@ import { formatDate, formatMoney, serviceTypeLabel } from '../utils/format';
 import { Badge, Card, buttonClass } from './ui';
 import { jobLink } from './WonLeadsAlert';
 
+const OUTCOMES = {
+    won: 'leads.won',
+    not_chosen: 'leads.notChosen',
+    cancelled_by_us: 'leads.cancelledByUs',
+    customer_cancelled: 'leads.customerCancelled',
+};
+
 // Offers the customer already decided on in the last 30 days. New wins are left to the alert.
 const LeadResultsList = () => {
     const { t, language } = useLanguage();
@@ -26,7 +33,7 @@ const LeadResultsList = () => {
                                     <span className="font-semibold text-gray-900">{serviceTypeLabel(t, r.service_type)}</span>
                                     <Badge tone={r.won ? 'success' : 'gray'}>
                                         {r.won && <FiCheck className="w-3 h-3" aria-hidden="true" />}
-                                        {t(r.won ? 'leads.won' : 'leads.notChosen')}
+                                        {t(OUTCOMES[r.outcome] || 'leads.notChosen')}
                                     </Badge>
                                 </div>
                                 <p className="text-sm text-gray-600 mt-0.5 break-words">

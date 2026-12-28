@@ -15,6 +15,9 @@ import (
 // handlers can map it to 404 with errors.Is).
 var ErrJobNotFound = errors.New("job not found")
 
+// ErrJobReleased: the business cancelled a won job and the customer reopened the request.
+var ErrJobReleased = errors.New("the customer reopened this request")
+
 // ErrJobHasPayments: the job has payment records, which are kept for the books, so the job
 // can't be deleted (cancel it instead).
 var ErrJobHasPayments = errors.New("job has payments")
@@ -46,6 +49,22 @@ func (r *JobRepository) CreateServiceCall(ctx context.Context, organizationID ui
 	}
 
 	defer tx.Rollback()
+
+	if request.IdempotencyKey != "" {
+		// Copies of one request wait here for each other; the later ones find the first one's job.
+		if _, err := tx.ExecContext(ctx, `SELECT pg_advisory_xact_lock($1::int, hashtext($2))`, organizationID, request.IdempotencyKey); err != nil {
+			return nil, fmt.Errorf("could not lock idempotency key: %w", err)
+		}
+		previous := &models.CreateServiceCallResponse{Message: "Service call created successfully"}
+		err := tx.QueryRowContext(ctx, `SELECT id, customer_id FROM jobs WHERE organization_id = $1 AND idempotency_key = $2`,
+			organizationID, request.IdempotencyKey).Scan(&previous.JobID, &previous.CustomerID)
+		if err == nil {
+			return previous, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return nil, fmt.Errorf("could not look up idempotency key: %w", err)
+		}
+	}
 
 	createdCustomer := false
 	customer, err := r.customerRepo.FindByPhoneTx(ctx, tx, organizationID, request.Customer.Phone)
@@ -92,6 +111,10 @@ func (r *JobRepository) CreateServiceCall(ctx context.Context, organizationID ui
 		job.TechnicianID = request.TechnicianID
 	}
 
+	if request.IdempotencyKey != "" {
+		job.IdempotencyKey = &request.IdempotencyKey
+	}
+
 	jobID, err := r.CreateTx(ctx, tx, job)
 
 	if err != nil {
@@ -124,17 +147,20 @@ func setInitialAssignment(job *models.Job) {
 	}
 }
 
-func (r *JobRepository) CreateTx(ctx context.Context, tx *sql.Tx, job *models.Job) (*uint, error) {
-	query := `
-		INSERT INTO jobs (organization_id, created_by, customer_id, technician_id, title, description, status, scheduled_at, duration_minutes, price, metadata, created_at, updated_at, assignment_status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-		RETURNING id
-	`
+// insertJobSQL returns no row when the organization already has a job under the same
+// idempotency key (a NULL key never conflicts).
+const insertJobSQL = `
+	INSERT INTO jobs (organization_id, created_by, customer_id, technician_id, title, description, status, scheduled_at, duration_minutes, price, metadata, created_at, updated_at, assignment_status, idempotency_key)
+	VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)
+	ON CONFLICT (organization_id, idempotency_key) DO NOTHING
+	RETURNING id
+`
 
+func (r *JobRepository) CreateTx(ctx context.Context, tx *sql.Tx, job *models.Job) (*uint, error) {
 	setInitialAssignment(job)
 	now := time.Now()
 	err := tx.QueryRowContext(ctx,
-		query,
+		insertJobSQL,
 		job.OrganizationID,
 		job.CreatedBy,
 		job.CustomerID,
@@ -149,6 +175,7 @@ func (r *JobRepository) CreateTx(ctx context.Context, tx *sql.Tx, job *models.Jo
 		now,
 		now,
 		job.AssignmentStatus,
+		job.IdempotencyKey,
 	).Scan(&job.ID)
 
 	if err != nil {
@@ -161,17 +188,12 @@ func (r *JobRepository) CreateTx(ctx context.Context, tx *sql.Tx, job *models.Jo
 	return &job.ID, nil
 }
 
+// Create inserts job. Repeating it with the same idempotency key loads the first one instead.
 func (r *JobRepository) Create(job *models.Job) error {
-	query := `
-		INSERT INTO jobs (organization_id, created_by, customer_id, technician_id, title, description, status, scheduled_at, duration_minutes, price, metadata, created_at, updated_at, assignment_status)
-		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
-		RETURNING id
-	`
-
 	setInitialAssignment(job)
 	now := time.Now()
 	err := r.db.QueryRow(
-		query,
+		insertJobSQL,
 		job.OrganizationID,
 		job.CreatedBy,
 		job.CustomerID,
@@ -186,14 +208,29 @@ func (r *JobRepository) Create(job *models.Job) error {
 		now,
 		now,
 		job.AssignmentStatus,
+		job.IdempotencyKey,
 	).Scan(&job.ID)
 
+	if errors.Is(err, sql.ErrNoRows) && job.IdempotencyKey != nil {
+		return r.loadByIdempotencyKey(job)
+	}
 	if err != nil {
 		return err
 	}
 
 	job.CreatedAt = now
 	job.UpdatedAt = now
+	return nil
+}
+
+// loadByIdempotencyKey turns job into the one already created under its key.
+func (r *JobRepository) loadByIdempotencyKey(job *models.Job) error {
+	existing, err := scanJob(r.db.QueryRow(jobSelect+` WHERE j.organization_id = $1 AND j.idempotency_key = $2`,
+		job.OrganizationID, *job.IdempotencyKey))
+	if err != nil {
+		return err
+	}
+	*job = *existing
 	return nil
 }
 
@@ -359,8 +396,9 @@ func (r *JobRepository) Update(job *models.Job) error {
 	query := `
 		UPDATE jobs
 		SET title = $1, description = $2, scheduled_at = $3, duration_minutes = $4,
-		    price = $5, status = $6, metadata = $7, updated_at = $8
+		    price = $5, status = $6::varchar, metadata = $7, updated_at = $8
 		WHERE id = $9 AND organization_id = $10
+		  AND (customer_released_at IS NULL OR $6::varchar = 'cancelled')
 	`
 
 	result, err := r.db.Exec(
@@ -387,7 +425,7 @@ func (r *JobRepository) Update(job *models.Job) error {
 	}
 
 	if rows == 0 {
-		return ErrJobNotFound
+		return r.notUpdatedReason(job.ID, job.OrganizationID)
 	}
 
 	return nil
@@ -488,8 +526,9 @@ func (r *JobRepository) DeclineAssignment(jobID, organizationID, workerID uint, 
 func (r *JobRepository) UpdateStatus(jobID uint, organizationID uint, status models.JobStatus) error {
 	query := `
 		UPDATE jobs
-		SET status = $1, updated_at = $2
+		SET status = $1::varchar, updated_at = $2
 		WHERE id = $3 AND organization_id = $4
+		  AND (customer_released_at IS NULL OR $1::varchar = 'cancelled')
 	`
 
 	// If status is completed, also set completed_at
@@ -498,6 +537,7 @@ func (r *JobRepository) UpdateStatus(jobID uint, organizationID uint, status mod
 			UPDATE jobs
 			SET status = $1, completed_at = $2, updated_at = $3
 			WHERE id = $4 AND organization_id = $5
+			  AND customer_released_at IS NULL
 		`
 		result, err := r.db.Exec(query, status, time.Now(), time.Now(), jobID, organizationID)
 		if err != nil {
@@ -510,7 +550,7 @@ func (r *JobRepository) UpdateStatus(jobID uint, organizationID uint, status mod
 		}
 
 		if rows == 0 {
-			return ErrJobNotFound
+			return r.notUpdatedReason(jobID, organizationID)
 		}
 
 		return nil
@@ -527,14 +567,33 @@ func (r *JobRepository) UpdateStatus(jobID uint, organizationID uint, status mod
 	}
 
 	if rows == 0 {
-		return ErrJobNotFound
+		return r.notUpdatedReason(jobID, organizationID)
 	}
 
 	return nil
 }
 
+// notUpdatedReason tells a missing job from one its customer has moved on from.
+func (r *JobRepository) notUpdatedReason(jobID, organizationID uint) error {
+	var released bool
+	err := r.db.QueryRow(`SELECT customer_released_at IS NOT NULL FROM jobs WHERE id = $1 AND organization_id = $2`,
+		jobID, organizationID).Scan(&released)
+	if err == nil && released {
+		return ErrJobReleased
+	}
+	return ErrJobNotFound
+}
+
+// Delete removes a job. If it was won from a customer's request and isn't finished, the
+// customer sees that the provider cancelled.
 func (r *JobRepository) Delete(id uint, organizationID uint) error {
-	query := `DELETE FROM jobs WHERE id = $1 AND organization_id = $2`
+	query := `
+		WITH cancelled AS (
+			UPDATE service_requests SET provider_cancelled_at = NOW()
+			WHERE status = 'awarded'
+			  AND job_id IN (SELECT id FROM jobs WHERE id = $1 AND organization_id = $2 AND status <> 'completed')
+		)
+		DELETE FROM jobs WHERE id = $1 AND organization_id = $2`
 
 	result, err := r.db.Exec(query, id, organizationID)
 	if isForeignKeyViolation(err, "payments_job_id_fkey") {
