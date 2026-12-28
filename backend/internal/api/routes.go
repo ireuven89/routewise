@@ -136,6 +136,7 @@ func SetupRoutes(router *gin.Engine, h handlers.Handlers) {
 		admin := v1.Group("/admin")
 		admin.Use(middleware.AuthMiddleware(), middleware.RequirePlatformAdmin(h.Billing.Admins))
 		{
+			admin.GET("/dashboard", h.AdminDashboard.Get)
 			admin.GET("/fee-statements", h.Billing.AdminListStatements)
 			admin.POST("/fee-statements/issue", h.Billing.AdminIssueStatements)
 			admin.GET("/fee-statements/:id", h.Billing.AdminGetStatement)

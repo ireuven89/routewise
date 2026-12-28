@@ -5,6 +5,7 @@ import { adminAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
 import { formatAgorot } from '../utils/money';
 import { StatementLines, StatementStatus, formatMonth } from '../components/FeeStatementsPanel';
+import AdminDashboard from '../components/AdminDashboard';
 import CredentialReviewPanel from '../components/CredentialReviewPanel';
 import UnpaidJobsPanel from '../components/UnpaidJobsPanel';
 import { Button, Card, EmptyState, useFeedback } from '../components/ui';
@@ -21,6 +22,7 @@ const adminError = (err, t) => t(ADMIN_ERRORS[err?.response?.data?.error] || 'ad
 const PlatformAdmin = () => {
     const { t, language } = useLanguage();
     const { notify, prompt } = useFeedback();
+    const [tab, setTab] = useState('dashboard');
     const [month, setMonth] = useState(() => format(subMonths(new Date(), 1), 'yyyy-MM'));
     const [status, setStatus] = useState('open');
     const [statements, setStatements] = useState([]);
@@ -101,6 +103,18 @@ const PlatformAdmin = () => {
                 <h1 className="text-2xl font-bold text-gray-900">{t('admin.title')}</h1>
                 <p className="text-sm text-gray-600 mt-1 mb-6">{t('admin.subtitle')}</p>
 
+                <div role="group" aria-label={t('admin.title')} className="mb-6 flex gap-2 border-b border-gray-200">
+                    {['dashboard', 'billing'].map((name) => (
+                        <button key={name} type="button" aria-pressed={tab === name} onClick={() => setTab(name)}
+                            className={`-mb-px min-h-11 px-3 border-b-2 text-sm font-semibold ${tab === name
+                                ? 'border-brand-700 text-brand-700' : 'border-transparent text-gray-600 hover:text-gray-900'}`}>
+                            {t(`admin.tabs.${name}`)}
+                        </button>
+                    ))}
+                </div>
+
+                {tab === 'dashboard' && <AdminDashboard />}
+                {tab === 'billing' && (<>
                 <CredentialReviewPanel />
 
                 <section className="mb-8 bg-white rounded-2xl shadow-sm border border-gray-100 p-5">
@@ -157,6 +171,7 @@ const PlatformAdmin = () => {
                 </section>
 
                 <UnpaidJobsPanel fetchJobs={adminAPI.getUnpaidJobs} showOrganization title={t('admin.unpaidTitle')} />
+                </>)}
             </div>
         </Layout>
     );

@@ -189,6 +189,7 @@ func newRouter(db *sql.DB) *gin.Engine {
 		handlers.NewPaymentHandler(paymentService),
 		handlers.NewBillingHandler(billingService, admins),
 		handlers.NewCredentialHandler(credentialService),
+		handlers.NewAdminDashboardHandler(service.NewAdminDashboardService(repository.NewAdminDashboardRepository(db))),
 	)
 
 	router := gin.New()
