@@ -1,36 +1,46 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { FaUsers } from 'react-icons/fa';
+import { FiMail, FiMapPin, FiPlus, FiSearch } from 'react-icons/fi';
 import { customersAPI } from '../api/client';
 import Layout from '../components/Layout';
+import { ListSkeleton } from '../components/Skeleton';
 import { useLanguage } from '../context/LanguageContext';
 import CustomerModal from '../components/CustomerModal';
-import { FaUsers, FaPhone, FaEnvelope, FaMapMarkerAlt, FaSearch } from 'react-icons/fa';
+import { Avatar, Button, Card, EmptyState, ErrorState, Menu, PageHeader, Phone, SearchInput, useFeedback } from '../components/ui';
 
-const getInitials = (name) => {
-    if (!name) return '?';
-    const parts = name.trim().split(/\s+/);
-    if (parts.length === 1) return parts[0][0].toUpperCase();
-    return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-};
+const SEARCH_DELAY_MS = 250;
 
 const Customers = () => {
     const { t } = useLanguage();
+    const { notify, confirm } = useFeedback();
     const [customers, setCustomers] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [failed, setFailed] = useState(false);
     const [showModal, setShowModal] = useState(false);
     const [editingCustomer, setEditingCustomer] = useState(null);
-    const [searchTerm, setSearchTerm] = useState('');
+    const [searchTerm, setSearchTerm] = useState(''); // what is typed
+    const [query, setQuery] = useState(''); // what was searched for
+    const latest = useRef(0);
+
+    useEffect(() => {
+        const timer = setTimeout(() => setQuery(searchTerm.trim()), SEARCH_DELAY_MS);
+        return () => clearTimeout(timer);
+    }, [searchTerm]);
 
     const loadCustomers = useCallback(async () => {
+        const request = ++latest.current;
         try {
-            setLoading(true);
-            const response = await customersAPI.getAll(searchTerm);
-            setCustomers(response.data);
+            const response = await customersAPI.getAll(query);
+            if (request !== latest.current) return; // a newer search is already on its way
+            setCustomers(response.data || []);
+            setFailed(false);
         } catch (error) {
+            if (request !== latest.current) return;
             console.error('Failed to load customers:', error);
-        } finally {
-            setLoading(false);
+            setFailed(true);
         }
-    }, [searchTerm]);
+        setLoading(false);
+    }, [query]);
 
     useEffect(() => {
         loadCustomers();
@@ -41,9 +51,10 @@ const Customers = () => {
             await customersAPI.create(customerData);
             await loadCustomers();
             setShowModal(false);
+            notify.success(t('customers.created'));
         } catch (error) {
             console.error('Failed to create customer:', error);
-            alert(t('customers.failedCreate'));
+            notify.error(t('customers.failedCreate'));
         }
     };
 
@@ -52,162 +63,106 @@ const Customers = () => {
             await customersAPI.update(editingCustomer.id, customerData);
             await loadCustomers();
             setEditingCustomer(null);
+            notify.success(t('customers.saved'));
         } catch (error) {
             console.error('Failed to update customer:', error);
-            alert(t('customers.failedUpdate'));
+            notify.error(t('customers.failedUpdate'));
         }
     };
 
-    const handleDelete = async (customerId) => {
-        if (!window.confirm(t('customers.deleteConfirm'))) return;
+    const handleDelete = async (customer) => {
+        const ok = await confirm(t('customers.deleteConfirm'), {
+            title: t('customers.deleteTitle', { name: customer.name }), danger: true, confirmLabel: t('jobs.delete'),
+        });
+        if (!ok) return;
         try {
-            await customersAPI.delete(customerId);
+            await customersAPI.delete(customer.id);
             await loadCustomers();
+            notify.success(t('customers.deleted'));
         } catch (error) {
             console.error('Failed to delete customer:', error);
-            alert(t('customers.failedDelete'));
+            notify.error(t('customers.failedDelete'));
         }
     };
 
-    if (loading) {
+    const addButton = (
+        <Button variant="accent" onClick={() => setShowModal(true)}>
+            <FiPlus className="w-4 h-4" aria-hidden="true" />
+            {t('customers.addCustomer')}
+        </Button>
+    );
+
+    const renderList = () => {
+        if (loading) return <ListSkeleton />;
+        if (failed) return <Card padded={false}><ErrorState onRetry={() => { setLoading(true); loadCustomers(); }} /></Card>;
+        if (customers.length === 0) {
+            return (
+                <Card padded={false}>
+                    {query ? (
+                        <EmptyState icon={FiSearch} title={t('common.noMatches', { query })}
+                            action={<Button variant="secondary" onClick={() => setSearchTerm('')}>{t('common.clearSearch')}</Button>} />
+                    ) : (
+                        <EmptyState icon={FaUsers} title={t('customers.noCustomers')} hint={t('customers.noCustomersHint')} action={addButton} />
+                    )}
+                </Card>
+            );
+        }
         return (
-            <Layout>
-                <div className="px-4 sm:px-0">
-                    <div className="flex justify-between items-center mb-6">
-                        <div className="h-8 w-36 bg-gray-200 rounded-lg animate-pulse" />
-                        <div className="h-10 w-36 bg-gray-200 rounded-xl animate-pulse" />
-                    </div>
-                    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-                        {[1, 2, 3].map(i => (
-                            <div key={i} className="flex items-center gap-4 px-6 py-4 border-b border-gray-50 last:border-0">
-                                <div className="w-10 h-10 rounded-full bg-gray-200 animate-pulse flex-shrink-0" />
-                                <div className="flex-1 space-y-2">
-                                    <div className="h-4 w-36 bg-gray-200 rounded animate-pulse" />
-                                    <div className="h-3 w-52 bg-gray-100 rounded animate-pulse" />
+            <Card padded={false}>
+                <ul className="divide-y divide-gray-100">
+                    {customers.map((customer) => (
+                        <li key={customer.id} className="flex items-start gap-3 sm:gap-4 px-4 sm:px-6 py-4">
+                            <Avatar name={customer.name} className="hidden sm:flex" />
+                            <div className="flex-1 min-w-0">
+                                <h2 className="text-base font-semibold text-gray-900 break-words"><bdi>{customer.name}</bdi></h2>
+                                <div className="mt-1 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-600">
+                                    <Phone value={customer.phone} link className="text-brand font-medium py-1" />
+                                    {customer.address && (
+                                        <span className="inline-flex items-center gap-1.5 min-w-0">
+                                            <FiMapPin className="w-4 h-4 text-gray-500 flex-shrink-0" aria-hidden="true" />
+                                            <bdi>{customer.address}</bdi>
+                                        </span>
+                                    )}
+                                    {customer.email && (
+                                        <a href={`mailto:${customer.email}`} className="inline-flex items-center gap-1.5 min-w-0 max-w-full hover:underline">
+                                            <FiMail className="w-4 h-4 text-gray-500 flex-shrink-0" aria-hidden="true" />
+                                            <bdi dir="ltr" className="truncate">{customer.email}</bdi>
+                                        </a>
+                                    )}
                                 </div>
+                                {customer.notes && (
+                                    <p className="mt-1.5 text-sm text-gray-600 line-clamp-2"><bdi>{customer.notes}</bdi></p>
+                                )}
                             </div>
-                        ))}
-                    </div>
-                </div>
-            </Layout>
+                            <div className="flex items-center flex-shrink-0">
+                                <Button size="sm" variant="ghost" onClick={() => setEditingCustomer(customer)}>{t('jobs.edit')}</Button>
+                                <Menu label={t('common.moreActions')} items={[{ label: t('jobs.delete'), onClick: () => handleDelete(customer), danger: true }]} />
+                            </div>
+                        </li>
+                    ))}
+                </ul>
+            </Card>
         );
-    }
+    };
 
     return (
         <Layout>
-            <div className="px-4 sm:px-0">
-                {/* Header */}
-                <div className="flex justify-between items-center mb-6">
-                    <div className="flex items-center gap-3">
-                        <h1 className="text-2xl font-bold text-gray-900">{t('customers.title')}</h1>
-                        <span className="text-sm font-medium text-gray-400 bg-gray-100 px-2.5 py-0.5 rounded-full">
-                            {customers.length}
-                        </span>
-                    </div>
-                    <button
-                        onClick={() => setShowModal(true)}
-                        className="bg-[#ff6b35] hover:opacity-90 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-opacity"
-                    >
-                        {t('customers.addCustomer')}
-                    </button>
-                </div>
+            <PageHeader title={t('customers.title')} count={loading || failed ? null : customers.length} action={addButton}>
+                <SearchInput label={t('customers.searchPlaceholder')} value={searchTerm} onChange={setSearchTerm} className="sm:max-w-sm" />
+            </PageHeader>
 
-                {/* Search */}
-                <div className="mb-6">
-                    <div className="relative max-w-sm">
-                        <FaSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-gray-400 pointer-events-none" />
-                        <input
-                            type="text"
-                            placeholder={t('customers.searchPlaceholder')}
-                            value={searchTerm}
-                            onChange={(e) => setSearchTerm(e.target.value)}
-                            className="w-full pl-9 pr-4 py-2 text-sm border border-gray-200 rounded-xl bg-white shadow-sm focus:outline-none focus:ring-2 focus:ring-[#1e3a5f] focus:ring-opacity-20"
-                        />
-                    </div>
-                </div>
+            {renderList()}
 
-                {/* Customers List */}
-                {customers.length === 0 ? (
-                    <div className="bg-white rounded-2xl shadow-sm border border-gray-100">
-                        <div className="px-6 py-12 text-center">
-                            <div className="w-14 h-14 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                                <FaUsers className="w-6 h-6 text-gray-300" />
-                            </div>
-                            <p className="text-sm font-medium text-gray-500">{t('customers.noCustomers')}</p>
-                            <button
-                                onClick={() => setShowModal(true)}
-                                className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700"
-                            >
-                                + {t('customers.addCustomer')}
-                            </button>
-                        </div>
-                    </div>
-                ) : (
-                    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-                        <ul className="divide-y divide-gray-50">
-                            {customers.map(customer => (
-                                <li key={customer.id} className="flex items-center gap-4 px-6 py-4 hover:bg-gray-50 transition-colors duration-100">
-                                    {/* Avatar */}
-                                    <div className="w-10 h-10 rounded-full bg-gradient-to-br from-violet-500 to-violet-600 flex items-center justify-center flex-shrink-0">
-                                        <span className="text-xs font-bold text-white">{getInitials(customer.name)}</span>
-                                    </div>
-
-                                    {/* Info */}
-                                    <div className="flex-1 min-w-0">
-                                        <h3 className="text-sm font-semibold text-gray-900 truncate">{customer.name}</h3>
-                                        <div className="mt-0.5 flex flex-wrap gap-x-4 gap-y-0.5">
-                                            <span className="text-xs text-gray-500 flex items-center gap-1">
-                                                <FaPhone className="w-3 h-3 text-gray-400 flex-shrink-0" />
-                                                {customer.phone}
-                                            </span>
-                                            {customer.email && (
-                                                <span className="text-xs text-gray-500 flex items-center gap-1">
-                                                    <FaEnvelope className="w-3 h-3 text-gray-400 flex-shrink-0" />
-                                                    {customer.email}
-                                                </span>
-                                            )}
-                                        </div>
-                                        <span className="mt-0.5 text-xs text-gray-400 flex items-center gap-1">
-                                            <FaMapMarkerAlt className="w-3 h-3 flex-shrink-0" />
-                                            <span className="truncate">{customer.address}</span>
-                                        </span>
-                                        {customer.notes && (
-                                            <p className="text-xs text-gray-400 mt-1 italic truncate">{customer.notes}</p>
-                                        )}
-                                    </div>
-
-                                    {/* Actions */}
-                                    <div className="flex items-center gap-3 flex-shrink-0">
-                                        <button
-                                            onClick={() => setEditingCustomer(customer)}
-                                            className="text-xs font-medium text-[#1e3a5f] hover:opacity-70 transition-opacity"
-                                        >
-                                            {t('jobs.edit')}
-                                        </button>
-                                        <button
-                                            onClick={() => handleDelete(customer.id)}
-                                            className="text-xs font-medium text-red-500 hover:text-red-700 transition-colors"
-                                        >
-                                            {t('jobs.delete')}
-                                        </button>
-                                    </div>
-                                </li>
-                            ))}
-                        </ul>
-                    </div>
-                )}
-
-                {showModal && (
-                    <CustomerModal onSave={handleCreate} onClose={() => setShowModal(false)} />
-                )}
-                {editingCustomer && (
-                    <CustomerModal
-                        customer={editingCustomer}
-                        onSave={handleUpdate}
-                        onClose={() => setEditingCustomer(null)}
-                    />
-                )}
-            </div>
+            {showModal && (
+                <CustomerModal onSave={handleCreate} onClose={() => setShowModal(false)} />
+            )}
+            {editingCustomer && (
+                <CustomerModal
+                    customer={editingCustomer}
+                    onSave={handleUpdate}
+                    onClose={() => setEditingCustomer(null)}
+                />
+            )}
         </Layout>
     );
 };

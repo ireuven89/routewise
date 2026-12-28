@@ -1,113 +1,108 @@
 import { useState, useEffect } from 'react';
+import { Link } from 'react-router-dom';
+import { FiCheck, FiClock, FiInbox, FiMapPin } from 'react-icons/fi';
 import Layout from '../components/Layout';
+import { ListSkeleton } from '../components/Skeleton';
 import { leadsAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
-import { FaBriefcase } from 'react-icons/fa';
-import { FiClock, FiMapPin } from 'react-icons/fi';
+import { Alert, Badge, Button, Card, EmptyState, ErrorState, Field, Input, PageHeader, Textarea, buttonClass, useFeedback } from '../components/ui';
+import { formatMoney, formatRelativeDateTime, serviceTypeLabel } from '../utils/format';
 
-const BRAND = '#1e3a5f';
-
-const BidForm = ({ leadId, myBid, t, onSubmitted }) => {
+const BidForm = ({ leadId, myBid, onSubmitted }) => {
+    const { t, language } = useLanguage();
+    const { notify } = useFeedback();
     const [price, setPrice] = useState(myBid?.price ?? '');
     const [etaMinutes, setEtaMinutes] = useState(myBid?.eta_minutes ?? '');
     const [message, setMessage] = useState(myBid?.message ?? '');
     const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState('');
+    const [failed, setFailed] = useState(false);
 
     const locked = myBid && myBid.status !== 'submitted';
 
-    const handleSubmit = async () => {
+    const handleSubmit = async (e) => {
+        e.preventDefault();
         if (!price) return;
         setSubmitting(true);
-        setError('');
+        setFailed(false);
         try {
             await leadsAPI.upsertBid(leadId, {
                 price: parseFloat(price),
                 eta_minutes: etaMinutes ? parseInt(etaMinutes, 10) : null,
                 message,
             });
+            notify.success(t('leads.bidSubmitted'));
             onSubmitted();
         } catch {
-            setError(t('leads.bidError'));
+            setFailed(true);
         } finally {
             setSubmitting(false);
         }
     };
 
     if (locked) {
+        const won = myBid.status === 'awarded';
         return (
-            <div className="mt-3 pt-3 border-t border-gray-100 text-sm">
-                <span className={`font-semibold ${myBid.status === 'awarded' ? 'text-green-700' : 'text-gray-500'}`}>
-                    {myBid.status === 'awarded' ? t('leads.bidAwarded') : t('leads.bidRejected')}
-                </span>
-                <span className="text-gray-400 ms-2">₪{myBid.price}</span>
+            <div className="mt-4 pt-4 border-t border-gray-100 flex flex-wrap items-center gap-x-3 gap-y-2">
+                <Badge tone={won ? 'success' : 'gray'}>
+                    {won && <FiCheck className="w-3 h-3" aria-hidden="true" />}
+                    <span>{won ? t('leads.bidAwarded') : t('leads.bidRejected')}</span>
+                </Badge>
+                <span className="font-semibold text-gray-900 tabular-nums">{formatMoney(myBid.price, language)}</span>
+                {won && <Link to="/jobs" className={buttonClass('secondary', 'sm', 'ms-auto')}>{t('leads.openJobs')}</Link>}
             </div>
         );
     }
 
     return (
-        <div className="mt-3 pt-3 border-t border-gray-100">
-            <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2">{t('leads.yourBid')}</p>
-            <div className="grid grid-cols-2 gap-2 mb-2">
-                <input
-                    type="number"
-                    value={price}
-                    onChange={e => setPrice(e.target.value)}
-                    placeholder={t('leads.priceLabel')}
-                    className="h-9 rounded-lg border border-gray-200 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
-                <input
-                    type="number"
-                    value={etaMinutes}
-                    onChange={e => setEtaMinutes(e.target.value)}
-                    placeholder={t('leads.etaLabel')}
-                    className="h-9 rounded-lg border border-gray-200 px-3 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
-                />
+        <form onSubmit={handleSubmit} noValidate className="mt-4 pt-4 border-t border-gray-100 space-y-3">
+            <h3 className="text-sm font-semibold text-gray-900">{t('leads.yourBid')}</h3>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <Field label={t('leads.priceLabel')}>
+                    <Input type="number" inputMode="decimal" min="0" value={price} onChange={(e) => setPrice(e.target.value)}
+                        placeholder={t('leads.pricePlaceholder')} />
+                </Field>
+                <Field label={t('leads.etaLabel')}>
+                    <Input type="number" inputMode="numeric" min="0" value={etaMinutes} onChange={(e) => setEtaMinutes(e.target.value)}
+                        placeholder={t('leads.etaPlaceholder')} />
+                </Field>
             </div>
-            <textarea
-                value={message}
-                onChange={e => setMessage(e.target.value)}
-                placeholder={t('leads.messageLabel')}
-                rows={2}
-                className="block w-full rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500 resize-none mb-2"
-            />
-            {error && <p className="text-sm text-red-500 mb-2">{error}</p>}
-            <button
-                onClick={handleSubmit}
-                disabled={!price || submitting}
-                className="w-full py-2 rounded-lg text-sm font-semibold text-white transition-colors disabled:opacity-50"
-                style={{ background: BRAND }}
-            >
+            <Field label={t('leads.messageLabel')}>
+                <Textarea rows={2} value={message} onChange={(e) => setMessage(e.target.value)} />
+            </Field>
+            {failed && <Alert>{t('leads.bidError')}</Alert>}
+            <Button type="submit" disabled={!price} loading={submitting} className="w-full">
                 {submitting ? t('leads.submitting') : myBid ? t('leads.updateBid') : t('leads.submitBid')}
-            </button>
-        </div>
+            </Button>
+        </form>
     );
 };
 
-const LeadCard = ({ lead, t, onSubmitted }) => {
+const LeadCard = ({ lead, onSubmitted }) => {
+    const { t } = useLanguage();
     const { request, my_bid: myBid } = lead;
     return (
-        <div className="bg-white rounded-2xl shadow-sm p-5 border border-gray-100">
+        <Card as="li" className="flex flex-col">
             <div className="flex items-start justify-between gap-3">
-                <div className="min-w-0">
-                    <h3 className="text-base font-bold text-gray-900">{request.service_type}</h3>
-                    {request.address && (
-                        <p className="flex items-center gap-1 text-sm text-gray-500 mt-1">
-                            <FiMapPin className="w-3.5 h-3.5 flex-shrink-0" />
-                            {request.address}
-                        </p>
-                    )}
-                    {request.preferred_time && (
-                        <p className="flex items-center gap-1 text-xs text-gray-400 mt-1">
-                            <FiClock className="w-3.5 h-3.5 flex-shrink-0" />
-                            {new Date(request.preferred_time).toLocaleString()}
-                        </p>
-                    )}
-                </div>
+                <h2 className="text-base font-semibold text-gray-900">{serviceTypeLabel(t, request.service_type)}</h2>
+                {myBid?.status === 'submitted' && <Badge tone="info">{t('leads.bidSubmitted')}</Badge>}
             </div>
-            {request.description && <p className="text-sm text-gray-600 mt-3">{request.description}</p>}
-            <BidForm leadId={request.id} myBid={myBid} t={t} onSubmitted={onSubmitted} />
-        </div>
+            <div className="mt-1.5 space-y-1 text-sm text-gray-600">
+                {request.address && (
+                    <p className="flex items-center gap-1.5">
+                        <FiMapPin className="w-4 h-4 text-gray-500 flex-shrink-0" aria-hidden="true" />
+                        <bdi>{request.address}</bdi>
+                    </p>
+                )}
+                {request.preferred_time && (
+                    <p className="flex items-center gap-1.5">
+                        <FiClock className="w-4 h-4 text-gray-500 flex-shrink-0" aria-hidden="true" />
+                        {t('leads.wantedFor')} {formatRelativeDateTime(request.preferred_time, t)}
+                    </p>
+                )}
+            </div>
+            {request.description && <p className="text-sm text-gray-800 mt-3 mb-auto"><bdi>{request.description}</bdi></p>}
+            <BidForm leadId={request.id} myBid={myBid} onSubmitted={onSubmitted} />
+        </Card>
     );
 };
 
@@ -115,11 +110,16 @@ const Leads = () => {
     const { t } = useLanguage();
     const [leads, setLeads] = useState([]);
     const [loading, setLoading] = useState(true);
+    const [failed, setFailed] = useState(false);
 
     const load = async () => {
         try {
             const res = await leadsAPI.getAll();
             setLeads(res.data.leads || []);
+            setFailed(false);
+        } catch (error) {
+            console.error('Failed to load leads:', error);
+            setFailed(true);
         } finally {
             setLoading(false);
         }
@@ -131,24 +131,23 @@ const Leads = () => {
 
     return (
         <Layout>
-            <div className="flex items-center gap-3 mb-6">
-                <FaBriefcase className="w-5 h-5 text-gray-400" />
-                <div>
-                    <h1 className="text-xl font-bold text-gray-900">{t('leads.title')}</h1>
-                    <p className="text-sm text-gray-500">{t('leads.subtitle')}</p>
-                </div>
-            </div>
+            <PageHeader title={t('leads.title')} subtitle={t('leads.subtitle')} />
 
             {loading ? (
-                <p className="text-gray-500">...</p>
+                <ListSkeleton rows={3} />
+            ) : failed && leads.length === 0 ? (
+                <Card padded={false}><ErrorState onRetry={() => { setLoading(true); load(); }} /></Card>
             ) : leads.length === 0 ? (
-                <p className="text-gray-500">{t('leads.empty')}</p>
+                <Card padded={false}>
+                    <EmptyState icon={FiInbox} title={t('leads.empty')} hint={t('leads.emptyHint')}
+                        action={<Link to="/settings" className={buttonClass('secondary')}>{t('leads.checkArea')}</Link>} />
+                </Card>
             ) : (
-                <div className="grid sm:grid-cols-2 gap-4">
-                    {leads.map(lead => (
-                        <LeadCard key={lead.request.id} lead={lead} t={t} onSubmitted={load} />
+                <ul className="grid lg:grid-cols-2 gap-4">
+                    {leads.map((lead) => (
+                        <LeadCard key={lead.request.id} lead={lead} onSubmitted={load} />
                     ))}
-                </div>
+                </ul>
             )}
         </Layout>
     );

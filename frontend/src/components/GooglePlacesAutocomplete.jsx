@@ -26,7 +26,6 @@ const GooglePlacesAutocomplete = ({
     }
 
     try {
-      console.log('✅ Initializing PlaceAutocompleteElement...');
 
       // Create the autocomplete element
       const autocomplete = new window.google.maps.places.PlaceAutocompleteElement();
@@ -36,7 +35,6 @@ const GooglePlacesAutocomplete = ({
 
       // Listen for place selection using correct event name 'gmp-select'
       autocomplete.addEventListener('gmp-select', async ({ placePrediction }) => {
-        console.log('🎯 Place selected event fired!');
 
         if (!placePrediction) {
           console.error('❌ No placePrediction in event');
@@ -52,11 +50,6 @@ const GooglePlacesAutocomplete = ({
             fields: ['displayName', 'formattedAddress', 'location', 'addressComponents', 'id'],
           });
 
-          console.log('📍 Place details:', {
-            displayName: place.displayName,
-            formattedAddress: place.formattedAddress,
-            location: place.location,
-          });
 
           const location = place.location;
           if (!location) {
@@ -107,7 +100,6 @@ const GooglePlacesAutocomplete = ({
             components: addressComponents,
           };
 
-          console.log('✅ Result:', result);
 
           if (onChange) {
             onChange(result);
@@ -122,7 +114,6 @@ const GooglePlacesAutocomplete = ({
         containerRef.current.innerHTML = '';
         containerRef.current.appendChild(autocomplete);
         autocompleteRef.current = autocomplete;
-        console.log('✅ Autocomplete element added to DOM');
       }
 
       // Cleanup

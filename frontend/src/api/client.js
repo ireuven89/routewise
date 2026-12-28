@@ -27,9 +27,13 @@ apiClient.interceptors.request.use(
 apiClient.interceptors.response.use(
     (response) => response,
     (error) => {
-        if (error.response?.status === 401) {
+        // A 401 from the login form means a wrong password: let the page show that instead of
+        // reloading it.
+        const isLogin = error.config?.url === '/api/v1/login';
+        if (error.response?.status === 401 && !isLogin) {
             localStorage.removeItem('token');
             localStorage.removeItem('user');
+            localStorage.removeItem('organization');
             window.location.href = '/login';
         }
         return Promise.reject(error);
@@ -52,10 +56,7 @@ export const jobsAPI = {
     delete: (id) => apiClient.delete(`/api/v1/jobs/${id}`),
     assignTechnician: (id, technicianId) =>
         apiClient.patch(`/api/v1/jobs/${id}/assign`, { technician_id: technicianId }),
-    updateStatus: (id, status) => {
-        console.log('🔍 Calling updateStatus API:', { id, status });
-        return apiClient.patch(`/api/v1/jobs/${id}/status`, { status });
-    },
+    updateStatus: (id, status) => apiClient.patch(`/api/v1/jobs/${id}/status`, { status }),
 };
 
 // Customers API

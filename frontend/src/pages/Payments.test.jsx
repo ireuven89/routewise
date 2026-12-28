@@ -100,7 +100,7 @@ describe('Payments page — loading', () => {
         expect(await screen.findByTestId('summary-collected')).toHaveTextContent('Collected₪2002 paid');
         expect(screen.getByTestId('summary-net')).toHaveTextContent('You keep₪190');
         expect(screen.getByTestId('summary-fee')).toHaveTextContent('RouteWise fee₪10₪5 to be billed (payments you collected)');
-        expect(screen.getByTestId('summary-pending')).toHaveTextContent('Awaiting payment₪1001 open requests');
+        expect(screen.getByTestId('summary-pending')).toHaveTextContent('Awaiting payment₪1001 open request');
     });
 
     it('hides the fee-owed hint when nothing is owed', async () => {

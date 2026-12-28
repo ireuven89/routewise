@@ -1,236 +1,180 @@
 import { useState, useEffect } from 'react';
+import { FaMapMarkerAlt, FaShekelSign } from 'react-icons/fa';
+import { FiMapPin } from 'react-icons/fi';
 import Layout from '../components/Layout';
 import GooglePlacesAutocomplete from '../components/GooglePlacesAutocomplete';
-import apiClient, { organizationAPI } from '../api/client';
+import { organizationAPI } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
-import { loadGoogleMapsScript } from '../utils/googleMaps';
-import { FaMapMarkerAlt, FaShekelSign, FaCheck, FaExclamationCircle } from 'react-icons/fa';
+import useGoogleMapsKey from '../hooks/useGoogleMapsKey';
+import { Alert, Button, Card, CardHeader, Field, Input, PageHeader, useFeedback } from '../components/ui';
 
-const OrganizationSettings = () => {
-    const { organization } = useAuth();
+const DEFAULT_RADIUS_KM = 20;
+const numberOrNull = (value) => (value === '' ? null : parseFloat(value));
+
+const ServiceAreaForm = () => {
+    const { organization, refreshProfile } = useAuth();
     const { t } = useLanguage();
+    const { notify } = useFeedback();
+    const googleMapsKey = useGoogleMapsKey();
+    const [picked, setPicked] = useState(null); // a newly chosen address
+    const [radius, setRadius] = useState(null); // null until edited: shows the saved value
+    const [saving, setSaving] = useState(false);
 
-    const [googleMapsApiKey, setGoogleMapsApiKey] = useState(null);
+    const savedRadius = organization?.service_radius_km || DEFAULT_RADIUS_KM;
+    // The radius can change on its own: the saved address is sent back with it.
+    const saved = organization?.latitude != null && organization?.longitude != null ? {
+        latitude: organization.latitude,
+        longitude: organization.longitude,
+        address: organization.address,
+        placeId: organization.google_place_id,
+        formattedAddress: organization.formatted_address,
+        components: organization.address_components,
+    } : null;
+    const location = picked || saved;
 
-    const [serviceAreaLocation, setServiceAreaLocation] = useState(null);
-    const [radius, setRadius] = useState(organization?.service_radius_km || 20);
-    const [savingArea, setSavingArea] = useState(false);
-    const [areaMsg, setAreaMsg] = useState('');
-    const [areaSuccess, setAreaSuccess] = useState(false);
-
-    const [visitFee, setVisitFee] = useState(organization?.visit_fee ?? '');
-    const [repairMin, setRepairMin] = useState(organization?.repair_estimate_min ?? '');
-    const [repairMax, setRepairMax] = useState(organization?.repair_estimate_max ?? '');
-    const [savingPricing, setSavingPricing] = useState(false);
-    const [pricingMsg, setPricingMsg] = useState('');
-    const [pricingSuccess, setPricingSuccess] = useState(false);
-
-    useEffect(() => {
-        apiClient.get('/api/v1/config/google-maps')
-            .then(async (res) => {
-                if (res.data.enabled && res.data.api_key) {
-                    await loadGoogleMapsScript(res.data.api_key);
-                    setGoogleMapsApiKey(res.data.api_key);
-                }
-            })
-            .catch(() => {});
-    }, []);
-
-    const handleSaveArea = async () => {
-        if (!serviceAreaLocation) return;
-        setSavingArea(true);
-        setAreaMsg('');
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        if (!location) return;
+        setSaving(true);
         try {
             await organizationAPI.updateServiceArea({
-                latitude: serviceAreaLocation.latitude,
-                longitude: serviceAreaLocation.longitude,
-                address: serviceAreaLocation.address,
-                google_place_id: serviceAreaLocation.placeId,
-                formatted_address: serviceAreaLocation.formattedAddress,
-                address_components: serviceAreaLocation.components,
-                service_radius_km: parseFloat(radius) || 20,
+                latitude: location.latitude,
+                longitude: location.longitude,
+                address: location.address,
+                google_place_id: location.placeId,
+                formatted_address: location.formattedAddress,
+                address_components: location.components,
+                service_radius_km: parseFloat(radius ?? savedRadius) || DEFAULT_RADIUS_KM,
             });
-            setAreaMsg(t('settings.saved'));
-            setAreaSuccess(true);
+            await refreshProfile?.();
+            setPicked(null);
+            setRadius(null);
+            notify.success(t('settings.saved'));
         } catch {
-            setAreaMsg(t('settings.saveError'));
-            setAreaSuccess(false);
+            notify.error(t('settings.saveError'));
         } finally {
-            setSavingArea(false);
+            setSaving(false);
         }
     };
 
-    const handleSavePricing = async () => {
-        setSavingPricing(true);
-        setPricingMsg('');
+    const shownAddress = picked?.formattedAddress || organization?.formatted_address || organization?.address;
+
+    return (
+        <Card>
+            <form onSubmit={handleSubmit} noValidate>
+                <CardHeader icon={FaMapMarkerAlt} title={t('settings.serviceArea.title')} subtitle={t('settings.serviceArea.hint')} />
+                <div className="mt-5 space-y-4">
+                    <div>
+                        <p className="text-sm font-medium text-gray-700 mb-1.5">{t('settings.serviceArea.address')}</p>
+                        {shownAddress && (
+                            <p className="flex items-center gap-2 text-sm text-gray-900 mb-2">
+                                <FiMapPin className="w-4 h-4 text-gray-500 flex-shrink-0" aria-hidden="true" />
+                                <bdi>{shownAddress}</bdi>
+                            </p>
+                        )}
+                        {googleMapsKey ? (
+                            <GooglePlacesAutocomplete apiKey={googleMapsKey} onChange={setPicked}
+                                placeholder={t(shownAddress ? 'settings.serviceArea.changeAddress' : 'settings.serviceArea.addressPlaceholder')} />
+                        ) : (
+                            <p className="text-sm text-gray-600">{t('settings.serviceArea.mapsOff')}</p>
+                        )}
+                    </div>
+                    <Field label={`${t('settings.serviceArea.radius')} (${t('settings.radiusUnit')})`} className="sm:max-w-[12rem]">
+                        <Input type="number" inputMode="numeric" min="1" max="500" value={radius ?? savedRadius}
+                            onChange={(e) => setRadius(e.target.value)} />
+                    </Field>
+                    <div className="flex justify-end">
+                        <Button type="submit" loading={saving} disabled={!location} className="w-full sm:w-auto">
+                            {saving ? t('settings.saving') : t('settings.serviceArea.save')}
+                        </Button>
+                    </div>
+                </div>
+            </form>
+        </Card>
+    );
+};
+
+const PRICE_FIELDS = ['visit_fee', 'repair_estimate_min', 'repair_estimate_max'];
+
+const PricingForm = () => {
+    const { organization, refreshProfile } = useAuth();
+    const { t } = useLanguage();
+    const { notify } = useFeedback();
+    const [edited, setEdited] = useState({}); // only what was typed; the rest shows saved values
+    const [error, setError] = useState('');
+    const [saving, setSaving] = useState(false);
+
+    const valueOf = (name) => edited[name] ?? organization?.[name] ?? '';
+    const fieldProps = (name) => ({
+        type: 'number',
+        inputMode: 'decimal',
+        min: '0',
+        value: valueOf(name),
+        onChange: (e) => { setEdited((prev) => ({ ...prev, [name]: e.target.value })); setError(''); },
+    });
+
+    const handleSubmit = async (e) => {
+        e.preventDefault();
+        const offer = Object.fromEntries(PRICE_FIELDS.map((name) => [name, numberOrNull(valueOf(name))]));
+        if (offer.repair_estimate_min != null && offer.repair_estimate_max != null
+            && offer.repair_estimate_min > offer.repair_estimate_max) {
+            setError(t('settings.pricing.rangeError'));
+            return;
+        }
+        setSaving(true);
         try {
-            await organizationAPI.updateServiceOffer({
-                visit_fee: visitFee !== '' ? parseFloat(visitFee) : null,
-                repair_estimate_min: repairMin !== '' ? parseFloat(repairMin) : null,
-                repair_estimate_max: repairMax !== '' ? parseFloat(repairMax) : null,
-            });
-            setPricingMsg(t('settings.saved'));
-            setPricingSuccess(true);
+            await organizationAPI.updateServiceOffer(offer);
+            await refreshProfile?.();
+            setEdited({});
+            notify.success(t('settings.saved'));
         } catch {
-            setPricingMsg(t('settings.saveError'));
-            setPricingSuccess(false);
+            notify.error(t('settings.saveError'));
         } finally {
-            setSavingPricing(false);
+            setSaving(false);
         }
     };
 
-    const inputClass = "block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm focus:outline-none focus:ring-2 focus:ring-[#1e3a5f] focus:ring-opacity-20 focus:border-transparent";
+    return (
+        <Card>
+            <form onSubmit={handleSubmit} noValidate>
+                <CardHeader icon={FaShekelSign} title={t('settings.pricing.title')} subtitle={t('settings.pricing.hint')} />
+                <div className="mt-5 grid grid-cols-1 sm:grid-cols-3 gap-4">
+                    <Field label={`${t('settings.pricing.visitFee')} (₪)`}><Input {...fieldProps('visit_fee')} /></Field>
+                    <Field label={`${t('settings.pricing.repairMin')} (₪)`}><Input {...fieldProps('repair_estimate_min')} /></Field>
+                    <Field label={`${t('settings.pricing.repairMax')} (₪)`} error={error}><Input {...fieldProps('repair_estimate_max')} /></Field>
+                </div>
+                <div className="mt-4 flex justify-end">
+                    {/* Without the saved values, saving would clear the prices that aren't shown. */}
+                    <Button type="submit" loading={saving} disabled={!organization} className="w-full sm:w-auto">
+                        {saving ? t('settings.saving') : t('settings.pricing.save')}
+                    </Button>
+                </div>
+            </form>
+        </Card>
+    );
+};
+
+const OrganizationSettings = () => {
+    const { organization, refreshProfile } = useAuth();
+    const { t } = useLanguage();
+    const [checked, setChecked] = useState(false);
+
+    // Start from what is saved on the server, not from what this browser remembers.
+    useEffect(() => {
+        let live = true;
+        Promise.resolve(refreshProfile?.()).finally(() => { if (live) setChecked(true); });
+        return () => { live = false; };
+    }, [refreshProfile]);
 
     return (
         <Layout>
-            <div className="max-w-2xl mx-auto px-4 py-8">
-                <h1 className="text-2xl font-bold text-gray-900 mb-6">{t('settings.title')}</h1>
-
-                {/* Service Area Section */}
-                <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6 mb-6">
-                    <div className="flex items-center gap-3 pb-4 mb-4 border-b border-gray-100">
-                        <div className="w-8 h-8 rounded-full bg-blue-50 flex items-center justify-center flex-shrink-0">
-                            <FaMapMarkerAlt className="w-3.5 h-3.5 text-blue-600" />
-                        </div>
-                        <h2 className="text-base font-semibold text-gray-900">
-                            {t('settings.serviceArea.title')}
-                        </h2>
-                    </div>
-
-                    {organization?.formatted_address && (
-                        <p className="text-xs text-gray-400 mb-4">
-                            {t('settings.serviceArea.current')}: {organization.formatted_address}
-                        </p>
-                    )}
-
-                    <div className="space-y-4">
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                                {t('settings.serviceArea.address')}
-                            </label>
-                            {googleMapsApiKey ? (
-                                <GooglePlacesAutocomplete
-                                    apiKey={googleMapsApiKey}
-                                    onChange={setServiceAreaLocation}
-                                    placeholder={t('settings.serviceArea.addressPlaceholder')}
-                                />
-                            ) : (
-                                <div className="block w-full rounded-xl border border-gray-200 px-3 py-2.5 text-sm text-gray-400 bg-gray-50">
-                                    {t('settings.serviceArea.addressPlaceholder')}
-                                </div>
-                            )}
-                        </div>
-
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                                {t('settings.serviceArea.radius')} (km)
-                            </label>
-                            <input
-                                type="number"
-                                value={radius}
-                                onChange={e => setRadius(e.target.value)}
-                                min="1"
-                                max="500"
-                                className={inputClass}
-                            />
-                        </div>
-
-                        <div className="flex items-center justify-between pt-1">
-                            {areaMsg ? (
-                                <span className={`inline-flex items-center gap-1.5 text-sm font-medium ${areaSuccess ? 'text-emerald-600' : 'text-red-500'}`}>
-                                    {areaSuccess
-                                        ? <FaCheck className="w-3.5 h-3.5" />
-                                        : <FaExclamationCircle className="w-3.5 h-3.5" />
-                                    }
-                                    {areaMsg}
-                                </span>
-                            ) : <span />}
-                            <button
-                                onClick={handleSaveArea}
-                                disabled={!serviceAreaLocation || savingArea}
-                                className="bg-[#1e3a5f] hover:opacity-90 text-white px-6 py-2 rounded-xl text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
-                            >
-                                {savingArea ? t('settings.saving') : t('settings.serviceArea.save')}
-                            </button>
-                        </div>
-                    </div>
-                </div>
-
-                {/* Pricing Section */}
-                <div className="bg-white rounded-2xl shadow-sm border border-gray-100 p-6">
-                    <div className="flex items-center gap-3 pb-4 mb-4 border-b border-gray-100">
-                        <div className="w-8 h-8 rounded-full bg-emerald-50 flex items-center justify-center flex-shrink-0">
-                            <FaShekelSign className="w-3.5 h-3.5 text-emerald-600" />
-                        </div>
-                        <h2 className="text-base font-semibold text-gray-900">
-                            {t('settings.pricing.title')}
-                        </h2>
-                    </div>
-
-                    <div className="space-y-4">
-                        <div>
-                            <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                                {t('settings.pricing.visitFee')} (₪)
-                            </label>
-                            <input
-                                type="number"
-                                value={visitFee}
-                                onChange={e => setVisitFee(e.target.value)}
-                                min="0"
-                                placeholder="150"
-                                className={inputClass}
-                            />
-                        </div>
-
-                        <div className="grid grid-cols-2 gap-4">
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                                    {t('settings.pricing.repairMin')} (₪)
-                                </label>
-                                <input
-                                    type="number"
-                                    value={repairMin}
-                                    onChange={e => setRepairMin(e.target.value)}
-                                    min="0"
-                                    placeholder="300"
-                                    className={inputClass}
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700 mb-1.5">
-                                    {t('settings.pricing.repairMax')} (₪)
-                                </label>
-                                <input
-                                    type="number"
-                                    value={repairMax}
-                                    onChange={e => setRepairMax(e.target.value)}
-                                    min="0"
-                                    placeholder="800"
-                                    className={inputClass}
-                                />
-                            </div>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-1">
-                            {pricingMsg ? (
-                                <span className={`inline-flex items-center gap-1.5 text-sm font-medium ${pricingSuccess ? 'text-emerald-600' : 'text-red-500'}`}>
-                                    {pricingSuccess
-                                        ? <FaCheck className="w-3.5 h-3.5" />
-                                        : <FaExclamationCircle className="w-3.5 h-3.5" />
-                                    }
-                                    {pricingMsg}
-                                </span>
-                            ) : <span />}
-                            <button
-                                onClick={handleSavePricing}
-                                disabled={savingPricing}
-                                className="bg-[#1e3a5f] hover:opacity-90 text-white px-6 py-2 rounded-xl text-sm font-semibold disabled:opacity-40 disabled:cursor-not-allowed transition-opacity"
-                            >
-                                {savingPricing ? t('settings.saving') : t('settings.pricing.save')}
-                            </button>
-                        </div>
-                    </div>
+            <div className="max-w-2xl mx-auto">
+                <PageHeader title={t('settings.title')} />
+                {checked && !organization && <Alert className="mb-6">{t('settings.loadFailed')}</Alert>}
+                <div className="space-y-6">
+                    <ServiceAreaForm />
+                    <PricingForm />
                 </div>
             </div>
         </Layout>

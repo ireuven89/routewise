@@ -1,14 +1,22 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useMemo, useRef } from 'react';
 import { useSearchParams } from 'react-router-dom';
+import { FaBriefcase } from 'react-icons/fa';
+import { FiAlertTriangle, FiCalendar, FiCheck, FiClock, FiMapPin, FiPlus, FiSearch, FiUser } from 'react-icons/fi';
+import { isBefore, isSameDay, startOfDay } from 'date-fns';
 import { jobsAPI, customersAPI, workersAPI, paymentsAPI } from '../api/client';
 import { JobPaymentControl } from '../components/PaymentControls';
 import { latestPaymentByJob } from '../utils/money';
+import { formatMoney, formatRelativeDateTime, jobTitle } from '../utils/format';
+import { industryLabels } from '../utils/industry';
 import Layout from '../components/Layout';
-import { format } from 'date-fns';
+import { ListSkeleton } from '../components/Skeleton';
 import { useLanguage } from '../context/LanguageContext';
 import { useAuth } from '../context/AuthContext';
 import JobModal from '../components/JobModal';
-import { FaBriefcase, FaCalendarAlt, FaWrench } from 'react-icons/fa';
+import { Badge, Button, Card, EmptyState, ErrorState, Menu, PageHeader, Phone, SearchInput, StatusChip, useFeedback } from '../components/ui';
+import cx from '../components/ui/cx';
+
+const FILTERS = ['all', 'unassigned', 'scheduled', 'in_progress', 'completed', 'cancelled'];
 
 const isClosed = (job) => job.status === 'completed' || job.status === 'cancelled';
 
@@ -17,20 +25,59 @@ const isClosed = (job) => job.status === 'completed' || job.status === 'cancelle
 export const needsTechnician = (job) =>
     !job.worker_id && !isClosed(job);
 
+const digitsOf = (value) => String(value || '').replace(/\D/g, '').replace(/^972/, '0');
+
+// Matches a job by title, description, customer, address, technician or phone (0501234567,
+// 050-123-4567 and +972501234567 all find the same customer).
+const matchesSearch = (job, query, t) => {
+    const q = query.trim().toLowerCase();
+    if (!q) return true;
+    const text = [jobTitle(job, t), job.description, job.customer?.name, job.customer?.address, job.worker?.name]
+        .filter(Boolean).join(' ').toLowerCase();
+    const digits = /^[\d\s+-]+$/.test(q) ? digitsOf(q) : '';
+    return text.includes(q) || (digits.length >= 3 && digitsOf(job.customer?.phone).includes(digits));
+};
+
+// The order an owner works in: what is late, today, what is next, then finished work.
+const groupJobs = (jobs) => {
+    const now = new Date();
+    const groups = { overdue: [], today: [], upcoming: [], closed: [] };
+    jobs.forEach((job) => {
+        const at = new Date(job.scheduled_at);
+        if (isClosed(job)) groups.closed.push(job);
+        else if (isSameDay(at, now)) groups.today.push(job);
+        else if (isBefore(at, startOfDay(now))) groups.overdue.push(job);
+        else groups.upcoming.push(job);
+    });
+    const byTime = (a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at);
+    ['overdue', 'today', 'upcoming'].forEach((g) => groups[g].sort(byTime));
+    groups.closed.sort((a, b) => byTime(b, a));
+    return Object.entries(groups).filter(([, list]) => list.length > 0);
+};
+
 const Jobs = () => {
     const { t } = useLanguage();
-    const [searchParams] = useSearchParams();
+    const { notify, confirm } = useFeedback();
+    const [searchParams, setSearchParams] = useSearchParams();
     const { organization } = useAuth();
-    const industry = organization?.industry || 'hvac';
+    const labels = industryLabels(t, organization?.industry);
 
     const [jobs, setJobs] = useState([]);
     const [customers, setCustomers] = useState([]);
     const [workers, setWorkers] = useState([]);
     const [paymentsByJob, setPaymentsByJob] = useState({});
     const [loading, setLoading] = useState(true);
-    const [filter, setFilter] = useState(searchParams.get('filter') || 'all');
+    const [failed, setFailed] = useState(false);
+    const [search, setSearch] = useState('');
+    const [busyJobId, setBusyJobId] = useState(null);
     const [showCreateModal, setShowCreateModal] = useState(false);
     const [editingJob, setEditingJob] = useState(null);
+
+    // The filter lives in the URL, so Back and shared links keep it.
+    const requested = searchParams.get('filter');
+    const filter = FILTERS.includes(requested) ? requested : 'all';
+    const focusedJobId = Number(searchParams.get('job')) || null;
+    const setFilter = (next) => setSearchParams(next === 'all' ? {} : { filter: next }, { replace: true });
 
     useEffect(() => {
         loadData();
@@ -57,11 +104,19 @@ const Jobs = () => {
             setJobs(jobsRes.data || []);
             setCustomers(customersRes.data || []);
             setWorkers(techniciansRes.data || []);
-            setLoading(false);
+            setFailed(false);
         } catch (error) {
             console.error('Failed to load data:', error);
+            setFailed(true);
+        } finally {
             setLoading(false);
         }
+    };
+
+    const retry = () => {
+        setLoading(true);
+        loadData();
+        loadPayments();
     };
 
     const handleCreateJob = async (jobData) => {
@@ -69,9 +124,10 @@ const Jobs = () => {
             await jobsAPI.create(jobData);
             await loadData();
             setShowCreateModal(false);
+            notify.success(t('jobs.created'));
         } catch (error) {
             console.error('Failed to create job:', error);
-            alert(t('jobs.failedCreate'));
+            notify.error(t('jobs.failedCreate'));
         }
     };
 
@@ -84,48 +140,67 @@ const Jobs = () => {
             }
             await loadData();
             setEditingJob(null);
+            notify.success(t('jobs.saved'));
         } catch (error) {
             console.error('Failed to update job:', error);
-            alert(t('jobs.failedUpdate'));
+            notify.error(t('jobs.failedUpdate'));
         }
     };
 
     const handleAssignTechnician = async (jobId, technicianId) => {
+        setBusyJobId(jobId);
         try {
             await jobsAPI.assignTechnician(jobId, technicianId);
             await loadData();
+            notify.success(t(technicianId ? 'jobs.assigned' : 'jobs.unassignedDone'));
         } catch (error) {
             console.error('Failed to assign technician:', error);
-            alert(t('jobs.failedAssign'));
+            notify.error(t('jobs.failedAssign'));
+        } finally {
+            setBusyJobId(null);
         }
     };
 
     const handleUpdateStatus = async (jobId, status) => {
+        setBusyJobId(jobId);
         try {
             await jobsAPI.updateStatus(jobId, status);
             await loadData();
         } catch (error) {
             console.error('Failed to update status:', error);
-            alert(error.response?.data?.error === 'Assign a technician first'
+            notify.error(error.response?.data?.error === 'Assign a technician first'
                 ? t('jobs.assignFirst')
                 : t('jobs.failedStatus'));
+        } finally {
+            setBusyJobId(null);
         }
+    };
+
+    const handleCancelJob = async (jobId) => {
+        const ok = await confirm(t('jobs.cancelConfirm'), {
+            danger: true, confirmLabel: t('jobs.cancelJob'), cancelLabel: t('jobs.keepJob'),
+        });
+        if (ok) await handleUpdateStatus(jobId, 'cancelled');
     };
 
     const handleDeleteJob = async (jobId) => {
-        if (!window.confirm(t('jobs.deleteConfirm'))) return;
+        const ok = await confirm(t('jobs.deleteConfirm'), { danger: true, confirmLabel: t('jobs.delete') });
+        if (!ok) return;
         try {
             await jobsAPI.delete(jobId);
             await loadData();
+            notify.success(t('jobs.deleted'));
         } catch (error) {
             console.error('Failed to delete job:', error);
-            alert(t(error.response?.status === 409 ? 'jobs.deleteHasPayments' : 'jobs.failedDelete'));
+            notify.error(t(error.response?.status === 409 ? 'jobs.deleteHasPayments' : 'jobs.failedDelete'));
         }
     };
 
-    const filteredJobs = jobs.filter(job =>
-        filter === 'all' || (filter === 'unassigned' ? needsTechnician(job) : job.status === filter)
-    );
+    const filteredJobs = useMemo(() => jobs.filter((job) =>
+        (filter === 'all' || (filter === 'unassigned' ? needsTechnician(job) : job.status === filter))
+        && matchesSearch(job, search, t)
+    ), [jobs, filter, search, t]);
+    const groups = useMemo(() => groupJobs(filteredJobs), [filteredJobs]);
     const unassignedCount = jobs.filter(needsTechnician).length;
 
     const filterLabels = {
@@ -137,232 +212,227 @@ const Jobs = () => {
         cancelled: t('status.cancelled'),
     };
 
-    if (loading) {
+    const newJobButton = (
+        <Button variant="accent" onClick={() => setShowCreateModal(true)}>
+            <FiPlus className="w-4 h-4" aria-hidden="true" />
+            {labels.newJob}
+        </Button>
+    );
+
+    const renderList = () => {
+        if (loading) return <ListSkeleton rows={5} />;
+        if (failed && jobs.length === 0) return <Card padded={false}><ErrorState onRetry={retry} /></Card>;
+        if (jobs.length === 0) {
+            return (
+                <Card padded={false}>
+                    <EmptyState icon={FaBriefcase} title={t('jobs.noJobs')} hint={t('jobs.noJobsHint')} action={newJobButton} />
+                </Card>
+            );
+        }
+        if (filteredJobs.length === 0) {
+            const query = search.trim();
+            return (
+                <Card padded={false}>
+                    <EmptyState
+                        icon={FiSearch}
+                        title={query ? t('common.noMatches', { query }) : t(filter === 'unassigned' ? 'jobs.allAssigned' : 'jobs.noneInFilter')}
+                        action={(
+                            <Button variant="secondary" onClick={() => { setSearch(''); setFilter('all'); }}>
+                                {t('jobs.showAll')}
+                            </Button>
+                        )}
+                    />
+                </Card>
+            );
+        }
         return (
-            <Layout>
-                <div className="px-4 sm:px-0">
-                    <div className="flex justify-between items-center mb-6">
-                        <div className="h-8 w-32 bg-gray-200 rounded-lg animate-pulse" />
-                        <div className="h-10 w-32 bg-gray-200 rounded-xl animate-pulse" />
-                    </div>
-                    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-                        {[1, 2, 3].map(i => (
-                            <div key={i} className="flex items-start gap-4 px-6 py-4 border-b border-gray-50 last:border-0">
-                                <div className="w-10 h-10 rounded-full bg-gray-200 animate-pulse flex-shrink-0" />
-                                <div className="flex-1 space-y-2">
-                                    <div className="h-4 w-48 bg-gray-200 rounded animate-pulse" />
-                                    <div className="h-3 w-32 bg-gray-100 rounded animate-pulse" />
-                                    <div className="h-3 w-40 bg-gray-100 rounded animate-pulse" />
-                                </div>
-                            </div>
-                        ))}
-                    </div>
-                </div>
-            </Layout>
+            <div className="space-y-6">
+                {groups.map(([group, list]) => (
+                    <section key={group} aria-labelledby={`jobs-${group}`}>
+                        <h2 id={`jobs-${group}`}
+                            className={cx('mb-2 text-sm font-semibold', group === 'overdue' ? 'text-danger-700' : 'text-gray-600')}>
+                            {t(`jobs.groups.${group}`)} <span className="font-medium tabular-nums">({list.length})</span>
+                        </h2>
+                        <Card padded={false}>
+                            <ul className="divide-y divide-gray-100">
+                                {list.map((job) => (
+                                    <JobItem
+                                        key={job.id}
+                                        job={job}
+                                        technicians={workers}
+                                        focused={job.id === focusedJobId}
+                                        busy={busyJobId === job.id}
+                                        onEdit={() => setEditingJob(job)}
+                                        onCancel={() => handleCancelJob(job.id)}
+                                        onDelete={() => handleDeleteJob(job.id)}
+                                        onAssignTechnician={handleAssignTechnician}
+                                        onUpdateStatus={handleUpdateStatus}
+                                        payment={paymentsByJob[job.id]}
+                                        onPaymentChanged={loadPayments}
+                                    />
+                                ))}
+                            </ul>
+                        </Card>
+                    </section>
+                ))}
+            </div>
         );
-    }
+    };
 
     return (
         <Layout>
-            <div className="px-4 sm:px-0">
-                {/* Header */}
-                <div className="flex justify-between items-center mb-6">
-                    <div className="flex items-center gap-3">
-                        <h1 className="text-2xl font-bold text-gray-900">{t(`industry.${industry}.jobs`)}</h1>
-                        <span className="text-sm font-medium text-gray-400 bg-gray-100 px-2.5 py-0.5 rounded-full">
-                            {filteredJobs.length}
-                        </span>
-                    </div>
-                    <button
-                        onClick={() => setShowCreateModal(true)}
-                        className="bg-[#ff6b35] hover:opacity-90 text-white px-4 py-2.5 rounded-xl text-sm font-semibold shadow-sm transition-opacity"
-                    >
-                        {t('jobs.createJob')}
-                    </button>
-                </div>
-
-                {/* Filters */}
-                <div className="mb-6 flex flex-wrap gap-1 bg-white rounded-2xl border border-gray-100 shadow-sm p-2 w-fit">
-                    {['all', 'unassigned', 'scheduled', 'in_progress', 'completed', 'cancelled'].map(status => (
-                        <button
-                            key={status}
-                            onClick={() => setFilter(status)}
-                            className={`px-4 py-1.5 rounded-full text-sm font-medium transition-colors ${
-                                filter === status
-                                    ? 'bg-[#1e3a5f] text-white'
-                                    : 'text-gray-600 hover:bg-gray-50'
-                            }`}
-                        >
-                            {filterLabels[status]}
-                            {status === 'unassigned' && unassignedCount > 0 && (
-                                <span className="ms-1.5 inline-flex items-center justify-center min-w-[1.25rem] px-1 rounded-full bg-amber-500 text-white text-xs font-bold">
-                                    {unassignedCount}
-                                </span>
-                            )}
-                        </button>
-                    ))}
-                </div>
-
-                {/* Jobs List */}
-                {filteredJobs.length === 0 ? (
-                    <div className="bg-white rounded-2xl shadow-sm border border-gray-100">
-                        <div className="px-6 py-12 text-center">
-                            <div className="w-14 h-14 bg-gray-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                                <FaBriefcase className="w-6 h-6 text-gray-300" />
-                            </div>
-                            <p className="text-sm font-medium text-gray-500">{t('jobs.noJobs')}</p>
-                            <button
-                                onClick={() => setShowCreateModal(true)}
-                                className="mt-4 inline-flex items-center gap-1.5 text-sm font-semibold text-blue-600 hover:text-blue-700"
-                            >
-                                + {t('jobs.createJob')}
-                            </button>
+            <PageHeader title={labels.jobs} count={loading || failed ? null : filteredJobs.length} action={newJobButton}>
+                <div className="flex flex-col lg:flex-row lg:items-center gap-3">
+                    <SearchInput label={t('jobs.searchPlaceholder')} value={search} onChange={setSearch} className="lg:w-80 flex-shrink-0" />
+                    {/* Scrolls sideways on phones; the negative margin lets it reach the screen edge. */}
+                    <div className="-mx-4 px-4 sm:mx-0 sm:px-0 py-1 overflow-x-auto" role="group" aria-label={t('jobs.filterLabel')}>
+                        <div className="flex gap-2 w-max">
+                            {FILTERS.map((status) => (
+                                <button
+                                    key={status}
+                                    type="button"
+                                    onClick={() => setFilter(status)}
+                                    aria-pressed={filter === status}
+                                    className={cx(
+                                        'h-11 sm:h-9 px-4 rounded-full border text-sm font-medium transition-colors',
+                                        'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500 focus-visible:ring-offset-1',
+                                        filter === status
+                                            ? 'bg-brand border-brand text-white'
+                                            : 'bg-white border-gray-300 text-gray-700 hover:bg-gray-50',
+                                    )}
+                                >
+                                    {filterLabels[status]}
+                                    {status === 'unassigned' && unassignedCount > 0 && (
+                                        <span className="ms-1.5 inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full bg-amber-100 text-amber-900 text-xs font-bold">
+                                            {unassignedCount}
+                                        </span>
+                                    )}
+                                </button>
+                            ))}
                         </div>
                     </div>
-                ) : (
-                    <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
-                        <ul className="divide-y divide-gray-50">
-                            {filteredJobs.map(job => (
-                                <JobItem
-                                    key={job.id}
-                                    job={job}
-                                    technicians={workers}
-                                    onEdit={() => setEditingJob(job)}
-                                    onDelete={() => handleDeleteJob(job.id)}
-                                    onAssignTechnician={handleAssignTechnician}
-                                    onUpdateStatus={handleUpdateStatus}
-                                    payment={paymentsByJob[job.id]}
-                                    onPaymentChanged={loadPayments}
-                                />
-                            ))}
-                        </ul>
-                    </div>
-                )}
+                </div>
+            </PageHeader>
 
-                {showCreateModal && (
-                    <JobModal
-                        customers={customers}
-                        technicians={workers}
-                        onSave={handleCreateJob}
-                        onClose={() => setShowCreateModal(false)}
-                    />
-                )}
+            {renderList()}
 
-                {editingJob && (
-                    <JobModal
-                        job={editingJob}
-                        customers={customers}
-                        technicians={workers}
-                        onSave={handleUpdateJob}
-                        onClose={() => setEditingJob(null)}
-                    />
-                )}
-            </div>
+            {showCreateModal && (
+                <JobModal
+                    customers={customers}
+                    technicians={workers}
+                    onSave={handleCreateJob}
+                    onClose={() => setShowCreateModal(false)}
+                />
+            )}
+
+            {editingJob && (
+                <JobModal
+                    job={editingJob}
+                    customers={customers}
+                    technicians={workers}
+                    onSave={handleUpdateJob}
+                    onClose={() => setEditingJob(null)}
+                />
+            )}
         </Layout>
     );
 };
 
 // ─── JobItem ──────────────────────────────────────────────────────────────────
-const JobItem = ({ job, technicians, onEdit, onDelete, onAssignTechnician, onUpdateStatus, payment, onPaymentChanged }) => {
-    const { t } = useLanguage();
+const JobItem = ({ job, technicians, focused, busy, onEdit, onCancel, onDelete, onAssignTechnician, onUpdateStatus, payment, onPaymentChanged }) => {
+    const { t, language } = useLanguage();
+    const ref = useRef(null);
+    const title = jobTitle(job, t);
 
-    const statusConfig = {
-        scheduled: { bg: 'bg-blue-50', text: 'text-blue-700' },
-        in_progress: { bg: 'bg-amber-50', text: 'text-amber-700' },
-        completed: { bg: 'bg-emerald-50', text: 'text-emerald-700' },
-        cancelled: { bg: 'bg-red-50', text: 'text-red-700' },
-    };
+    // Opened from the dashboard (?job=12): bring the job into view.
+    useEffect(() => {
+        if (focused) ref.current?.scrollIntoView?.({ block: 'center' });
+    }, [focused]);
 
-    const statusLabels = {
-        scheduled: t('status.scheduled'),
-        in_progress: t('status.inProgress'),
-        completed: t('status.completed'),
-        cancelled: t('status.cancelled'),
-    };
-
-    const { bg, text } = statusConfig[job.status] || statusConfig.scheduled;
+    // An inactive technician isn't in the active list but can still hold the job.
+    const options = job.worker_id && !technicians.some((tech) => tech.id === job.worker_id)
+        ? [...technicians, { id: job.worker_id, name: job.worker?.name || `#${job.worker_id}` }]
+        : technicians;
 
     return (
-        <li className="flex items-start gap-4 px-6 py-4 hover:bg-gray-50 transition-colors duration-100">
-            <div className="w-10 h-10 rounded-full bg-blue-50 flex items-center justify-center flex-shrink-0 mt-0.5">
-                <FaWrench className="w-4 h-4 text-blue-600" />
-            </div>
-
-            <div className="flex-1 min-w-0">
-                <div className="flex items-start justify-between gap-4">
-                    <div className="min-w-0">
-                        <h3 className="text-sm font-semibold text-gray-900 truncate">{job.title}</h3>
-                        <p className="text-xs text-gray-500 mt-0.5">
-                            {job.customer?.name}
-                            {job.customer?.phone && (
-                                <span className="text-gray-400"> · {job.customer.phone}</span>
-                            )}
-                        </p>
-                        <p className="text-xs text-gray-400 mt-0.5 flex items-center gap-1">
-                            <FaCalendarAlt className="w-3 h-3 flex-shrink-0" />
-                            {format(new Date(job.scheduled_at), 'PPp')}
-                        </p>
-                        {job.description && (
-                            <p className="text-xs text-gray-400 mt-1 truncate">{job.description}</p>
+        <li ref={ref} className={cx('px-4 sm:px-6 py-4', focused && 'bg-brand-50/60')}>
+            <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                        <h3 className="text-base font-semibold text-gray-900 break-words"><bdi>{title}</bdi></h3>
+                        <StatusChip status={job.status} t={t} />
+                    </div>
+                    <div className="mt-1.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-sm text-gray-600">
+                        <span className="inline-flex items-center gap-1.5 font-medium text-gray-900">
+                            <FiCalendar className="w-4 h-4 text-gray-500 flex-shrink-0" aria-hidden="true" />
+                            {formatRelativeDateTime(job.scheduled_at, t)}
+                        </span>
+                        {job.customer?.name && (
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                                <FiUser className="w-4 h-4 text-gray-500 flex-shrink-0" aria-hidden="true" />
+                                <bdi className="truncate">{job.customer.name}</bdi>
+                            </span>
+                        )}
+                        <Phone value={job.customer?.phone} link className="text-brand font-medium py-1" />
+                        {job.customer?.address && (
+                            <span className="inline-flex items-center gap-1.5 min-w-0">
+                                <FiMapPin className="w-4 h-4 text-gray-500 flex-shrink-0" aria-hidden="true" />
+                                <bdi>{job.customer.address}</bdi>
+                            </span>
                         )}
                     </div>
-                    {job.price && (
-                        <span className="text-sm font-bold text-gray-900 flex-shrink-0">
-                            ₪{job.price.toFixed(0)}
-                        </span>
+                    {job.description && (
+                        <p className="mt-1.5 text-sm text-gray-600 line-clamp-2"><bdi>{job.description}</bdi></p>
                     )}
                 </div>
-
-                <div className="mt-3 flex flex-wrap items-center gap-2">
-                    <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${bg} ${text}`}>
-                        {statusLabels[job.status]}
+                {job.price != null && job.price !== 0 && (
+                    <span className="text-base font-bold text-gray-900 flex-shrink-0 tabular-nums">
+                        {formatMoney(job.price, language)}
                     </span>
+                )}
+            </div>
 
+            <div className="mt-3 flex flex-wrap items-center gap-2">
+                <AssignmentBadge job={job} />
+
+                {!isClosed(job) && (
                     <select
+                        aria-label={t('jobs.assignTo')}
                         value={job.worker_id || ''}
-                        onChange={(e) => onAssignTechnician(job.id, e.target.value ? parseInt(e.target.value) : null)}
-                        className="text-xs border border-gray-200 rounded-lg px-2 py-1 bg-white text-gray-600 focus:outline-none focus:ring-1 focus:ring-gray-300"
+                        disabled={busy}
+                        onChange={(e) => onAssignTechnician(job.id, e.target.value ? parseInt(e.target.value, 10) : null)}
+                        className={cx(
+                            'h-11 sm:h-9 max-w-[12rem] text-base sm:text-sm border rounded-lg px-2 bg-white text-gray-800 focus:outline-none focus:ring-2 focus:ring-brand-500/40 disabled:opacity-60',
+                            job.worker_id ? 'border-gray-300' : 'border-amber-500',
+                        )}
                     >
-                        <option value="">{t('jobs.unassigned')}</option>
-                        {technicians.map(tech => (
+                        <option value="">{t(job.worker_id ? 'jobs.unassigned' : 'jobs.chooseTechnician')}</option>
+                        {options.map((tech) => (
                             <option key={tech.id} value={tech.id}>{tech.name}</option>
                         ))}
                     </select>
+                )}
 
-                    <AssignmentBadge job={job} />
+                {/* Work can't start or finish until someone is on the job (the API enforces it too). */}
+                {job.status === 'scheduled' && job.worker_id && (
+                    <Button size="sm" variant="secondary" disabled={busy} onClick={() => onUpdateStatus(job.id, 'in_progress')}>
+                        {t('jobs.startJob')}
+                    </Button>
+                )}
+                {job.status === 'in_progress' && job.worker_id && (
+                    <Button size="sm" variant="success" disabled={busy} onClick={() => onUpdateStatus(job.id, 'completed')}>
+                        {t('jobs.complete')}
+                    </Button>
+                )}
 
-                    {/* Work can't start or finish until someone is on the job (the API enforces it too). */}
-                    {job.status === 'scheduled' && job.worker_id && (
-                        <button
-                            onClick={() => onUpdateStatus(job.id, 'in_progress')}
-                            className="text-xs bg-amber-500 hover:bg-amber-600 text-white px-3 py-1 rounded-lg font-semibold transition-colors"
-                        >
-                            {t('jobs.startJob')}
-                        </button>
-                    )}
-                    {job.status === 'in_progress' && job.worker_id && (
-                        <button
-                            onClick={() => onUpdateStatus(job.id, 'completed')}
-                            className="text-xs bg-emerald-500 hover:bg-emerald-600 text-white px-3 py-1 rounded-lg font-semibold transition-colors"
-                        >
-                            {t('jobs.complete')}
-                        </button>
-                    )}
+                <JobPaymentControl job={job} payment={payment} onChanged={onPaymentChanged} />
 
-                    <JobPaymentControl job={job} payment={payment} onChanged={onPaymentChanged} />
-
-                    <button
-                        onClick={onEdit}
-                        className="text-xs font-medium text-[#1e3a5f] hover:opacity-70 transition-opacity ml-1"
-                    >
-                        {t('jobs.edit')}
-                    </button>
-                    <button
-                        onClick={onDelete}
-                        className="text-xs font-medium text-red-500 hover:text-red-700 transition-colors"
-                    >
-                        {t('jobs.delete')}
-                    </button>
+                <div className="ms-auto flex items-center">
+                    <Button size="sm" variant="ghost" onClick={onEdit}>{t('jobs.edit')}</Button>
+                    <Menu label={t('common.moreActions')} items={[
+                        ...(isClosed(job) ? [] : [{ label: t('jobs.cancelJob'), onClick: onCancel }]),
+                        { label: t('jobs.delete'), onClick: onDelete, danger: true },
+                    ]} />
                 </div>
             </div>
         </li>
@@ -374,13 +444,8 @@ const JobItem = ({ job, technicians, onEdit, onDelete, onAssignTechnician, onUpd
 // (optionally because a technician declined it).
 export const AssignmentBadge = ({ job }) => {
     const { t } = useLanguage();
-    const tag = (cls, text, title) => (
-        <span title={title} className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-semibold ${cls}`}>
-            {text}
-        </span>
-    );
     const fromBid = job.metadata?.source === 'service_request'
-        && tag('bg-indigo-50 text-indigo-700', t('jobs.fromBid'));
+        && <Badge tone="indigo">{t('jobs.fromBid')}</Badge>;
 
     if (job.worker_id) {
         const name = job.worker?.name || '';
@@ -388,8 +453,10 @@ export const AssignmentBadge = ({ job }) => {
             <>
                 {job.assignment_status === 'pending'
                     // A cancelled/completed job can keep a stale pending offer: nobody is waiting on it.
-                    ? (isClosed(job) ? null : tag('bg-gray-100 text-gray-600', `⏳ ${t('jobs.waitingFor', { name })}`))
-                    : tag('bg-emerald-50 text-emerald-700', `✓ ${t('jobs.accepted', { name })}`)}
+                    ? (isClosed(job) ? null : (
+                        <Badge><FiClock className="w-3 h-3" aria-hidden="true" />{t('jobs.waitingFor', { name })}</Badge>
+                    ))
+                    : <Badge tone="success"><FiCheck className="w-3 h-3" aria-hidden="true" />{t('jobs.accepted', { name })}</Badge>}
                 {fromBid}
             </>
         );
@@ -397,10 +464,10 @@ export const AssignmentBadge = ({ job }) => {
     if (!needsTechnician(job)) return fromBid || null;
     return (
         <>
-            {tag('bg-amber-50 text-amber-700', `⚠ ${t('jobs.needsTechnician')}`)}
-            {job.declined_by_name && tag('bg-red-50 text-red-700', t('jobs.declinedBy', { name: job.declined_by_name }))}
+            <Badge tone="warning"><FiAlertTriangle className="w-3 h-3" aria-hidden="true" />{t('jobs.needsTechnician')}</Badge>
+            {job.declined_by_name && <Badge tone="danger">{t('jobs.declinedBy', { name: job.declined_by_name })}</Badge>}
             {job.decline_reason && (
-                <span className="text-xs text-red-600">{t('jobs.declineReason', { reason: job.decline_reason })}</span>
+                <span className="text-sm text-danger-700">{t('jobs.declineReason', { reason: job.decline_reason })}</span>
             )}
             {fromBid}
         </>

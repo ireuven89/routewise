@@ -1,15 +1,18 @@
-import { useState, useEffect, useCallback } from 'react';
+import { useState, useCallback } from 'react';
 import { useLanguage } from '../context/LanguageContext';
 import GooglePlacesAutocomplete from './GooglePlacesAutocomplete';
-import { loadGoogleMapsScript } from '../utils/googleMaps';
-import axios from 'axios';
+import useGoogleMapsKey from '../hooks/useGoogleMapsKey';
+import { formatPhone, splitPhone } from '../utils/phone';
+import { Button, Field, Input, Modal, PhoneInput, Textarea } from './ui';
 
 const CustomerModal = ({ customer, onSave, onClose }) => {
     const { t } = useLanguage();
+    const existing = splitPhone(customer?.phone);
     const [formData, setFormData] = useState({
         name: customer?.name || '',
         email: customer?.email || '',
-        phone: customer?.phone || '',
+        countryCode: existing.countryCode,
+        phoneNumber: existing.phoneNumber,
         address: customer?.address || '',
         notes: customer?.notes || '',
         latitude: customer?.latitude || null,
@@ -18,35 +21,18 @@ const CustomerModal = ({ customer, onSave, onClose }) => {
         formatted_address: customer?.formatted_address || '',
         address_components: customer?.address_components || null,
     });
-    const [googleMapsKey, setGoogleMapsKey] = useState('');
-    const [googleMapsLoaded, setGoogleMapsLoaded] = useState(false);
+    const [errors, setErrors] = useState({});
+    const [saving, setSaving] = useState(false);
+    const googleMapsKey = useGoogleMapsKey();
 
-    useEffect(() => {
-        const loadGoogleMaps = async () => {
-            try {
-                const token = localStorage.getItem('token');
-                const response = await axios.get(`${process.env.REACT_APP_API_URL || 'http://localhost:8080'}/api/v1/config/google-maps`, {
-                    headers: { Authorization: `Bearer ${token}` }
-                });
-                if (response.data.enabled && response.data.api_key) {
-                    setGoogleMapsKey(response.data.api_key);
-                    await loadGoogleMapsScript(response.data.api_key);
-                    setGoogleMapsLoaded(true);
-                }
-            } catch (error) {
-                console.error('Failed to load Google Maps:', error);
-                setGoogleMapsLoaded(false);
-            }
-        };
-        loadGoogleMaps();
-    }, []);
-
-    const handleChange = (e) => {
-        setFormData({ ...formData, [e.target.name]: e.target.value });
+    const set = (name, value) => {
+        setFormData((prev) => ({ ...prev, [name]: value }));
+        if (errors[name]) setErrors((prev) => ({ ...prev, [name]: undefined }));
     };
+    const handleChange = (e) => set(e.target.name, e.target.value);
 
     const handleAddressSelect = useCallback((addressData) => {
-        setFormData(prev => ({
+        setFormData((prev) => ({
             ...prev,
             address: addressData.address || addressData.formattedAddress || '',
             latitude: addressData.latitude || null,
@@ -55,109 +41,80 @@ const CustomerModal = ({ customer, onSave, onClose }) => {
             formatted_address: addressData.formattedAddress || '',
             address_components: addressData.components || null,
         }));
+        setErrors((prev) => ({ ...prev, address: undefined }));
     }, []);
 
-    const handleSubmit = (e) => {
+    const handleSubmit = async (e) => {
         e.preventDefault();
-        onSave(formData);
+        const next = {};
+        if (!formData.name.trim()) next.name = t('customers.nameRequired');
+        if (!formData.phoneNumber.trim()) next.phoneNumber = t('customers.phoneRequired');
+        if (!formData.address.trim()) next.address = t('customers.addressRequired');
+        setErrors(next);
+        if (Object.keys(next).length) return;
+
+        const { countryCode, phoneNumber, ...rest } = formData;
+        setSaving(true);
+        try {
+            await onSave({ ...rest, name: rest.name.trim(), phone: formatPhone(countryCode, phoneNumber) });
+        } finally {
+            setSaving(false);
+        }
     };
 
     return (
-        <div className="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-lg max-w-md w-full">
-                <div className="px-6 py-4 border-b border-gray-200">
-                    <h2 className="text-xl font-semibold text-gray-900">
-                        {customer ? t('customers.editCustomer') : t('customers.addNewCustomer')}
-                    </h2>
-                </div>
+        <Modal
+            title={customer ? t('customers.editCustomer') : t('customers.addNewCustomer')}
+            onClose={onClose}
+            onSubmit={handleSubmit}
+            closeLabel={t('common.close')}
+            footer={(
+                <>
+                    <Button variant="secondary" onClick={onClose}>{t('customers.cancel')}</Button>
+                    <Button type="submit" loading={saving}>
+                        {customer ? t('customers.save') : t('customers.addNewCustomer')}
+                    </Button>
+                </>
+            )}
+        >
+            <div className="space-y-4">
+                <Field label={t('customers.name')} required error={errors.name}>
+                    <Input name="name" value={formData.name} onChange={handleChange} autoComplete="name" />
+                </Field>
 
-                <form onSubmit={handleSubmit} className="px-6 py-4 space-y-4">
-                    <div>
-                        <label className="block text-sm font-medium text-gray-700">{t('customers.name')}</label>
-                        <input
-                            type="text"
-                            name="name"
-                            value={formData.name}
-                            onChange={handleChange}
-                            required
-                            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 focus:ring-green-500 focus:border-green-500"
+                <Field label={t('customers.phone')} required error={errors.phoneNumber}>
+                    <PhoneInput
+                        countryCode={formData.countryCode}
+                        number={formData.phoneNumber}
+                        onCountryChange={(v) => set('countryCode', v)}
+                        onNumberChange={(v) => set('phoneNumber', v)}
+                        countryLabel={t('common.countryCode')}
+                        placeholder={t('customers.phonePlaceholder')}
+                    />
+                </Field>
+
+                <Field label={t('customers.email')}>
+                    <Input type="email" name="email" value={formData.email} onChange={handleChange} autoComplete="email" />
+                </Field>
+
+                <Field label={t('customers.address')} required error={errors.address}>
+                    {googleMapsKey ? (
+                        <GooglePlacesAutocomplete
+                            onChange={handleAddressSelect}
+                            placeholder={formData.address || t('customers.addressPlaceholder')}
+                            apiKey={googleMapsKey}
                         />
-                    </div>
+                    ) : (
+                        <Input name="address" value={formData.address} onChange={handleChange}
+                            placeholder={t('customers.addressPlaceholder')} />
+                    )}
+                </Field>
 
-                    <div>
-                        <label className="block text-sm font-medium text-gray-700">{t('customers.phone')}</label>
-                        <input
-                            type="tel"
-                            name="phone"
-                            value={formData.phone}
-                            onChange={handleChange}
-                            required
-                            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 focus:ring-green-500 focus:border-green-500"
-                        />
-                    </div>
-
-                    <div>
-                        <label className="block text-sm font-medium text-gray-700">{t('customers.email')}</label>
-                        <input
-                            type="email"
-                            name="email"
-                            value={formData.email}
-                            onChange={handleChange}
-                            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 focus:ring-green-500 focus:border-green-500"
-                        />
-                    </div>
-
-                    <div>
-                        <label className="block text-sm font-medium text-gray-700">{t('customers.address')}</label>
-                        {googleMapsLoaded && googleMapsKey ? (
-                            <GooglePlacesAutocomplete
-                                onChange={handleAddressSelect}
-                                placeholder={t('customers.addressPlaceholder')}
-                                required
-                                apiKey={googleMapsKey}
-                            />
-                        ) : (
-                            <input
-                                type="text"
-                                name="address"
-                                value={formData.address}
-                                onChange={handleChange}
-                                required
-                                placeholder={t('customers.addressPlaceholder')}
-                                className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 focus:ring-green-500 focus:border-green-500"
-                            />
-                        )}
-                    </div>
-
-                    <div>
-                        <label className="block text-sm font-medium text-gray-700">{t('customers.notes')}</label>
-                        <textarea
-                            name="notes"
-                            value={formData.notes}
-                            onChange={handleChange}
-                            rows={3}
-                            className="mt-1 block w-full border border-gray-300 rounded-md shadow-sm p-2 focus:ring-green-500 focus:border-green-500"
-                        />
-                    </div>
-
-                    <div className="flex justify-end gap-3 pt-4">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50"
-                        >
-                            {t('customers.cancel')}
-                        </button>
-                        <button
-                            type="submit"
-                            className="px-4 py-2 bg-green-600 text-white rounded-md hover:bg-green-700"
-                        >
-                            {customer ? t('customers.update') : t('customers.add')} {t('customers.customer')}
-                        </button>
-                    </div>
-                </form>
+                <Field label={t('customers.notes')}>
+                    <Textarea name="notes" value={formData.notes} onChange={handleChange} />
+                </Field>
             </div>
-        </div>
+        </Modal>
     );
 };
 

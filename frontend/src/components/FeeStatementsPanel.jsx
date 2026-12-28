@@ -36,7 +36,7 @@ export const StatementLines = ({ statement }) => {
                         </td>
                         <td className="py-1.5 pe-3">
                             <span className="text-gray-900">{l.job_title}</span>
-                            {l.customer_name && <span className="text-gray-400"> · {l.customer_name}</span>}
+                            {l.customer_name && <span className="text-gray-600"> · {l.customer_name}</span>}
                         </td>
                         <td className="py-1.5 pe-3 text-gray-500">
                             {l.occurred_at ? format(new Date(l.occurred_at), 'dd/MM/yyyy') : ''}
@@ -138,7 +138,7 @@ const FeeStatementsPanel = () => {
                 <div data-testid="fees-unbilled">
                     <p className="text-xs font-semibold text-gray-500 uppercase tracking-wide">{t('payments.fees.unbilled')}</p>
                     <p className="mt-1 text-xl font-bold text-gray-700">{money(fees.unbilled_fee_agorot)}</p>
-                    <p className="text-xs text-gray-400">{t('payments.fees.unbilledHint')}</p>
+                    <p className="text-xs text-gray-600">{t('payments.fees.unbilledHint')}</p>
                 </div>
             </div>
 
@@ -165,9 +165,10 @@ const FeeStatementsPanel = () => {
             {error && <p className="mt-3 text-sm text-red-600">{error}</p>}
 
             {statements.length === 0 ? (
-                <p className="mt-4 text-sm text-gray-400">{t('payments.fees.noStatements')}</p>
+                <p className="mt-4 text-sm text-gray-600">{t('payments.fees.noStatements')}</p>
             ) : (
-                <table className="mt-4 w-full text-sm">
+                <div className="mt-4 -mx-5 px-5 overflow-x-auto">
+                <table className="w-full min-w-[28rem] text-sm">
                     <thead className="text-xs text-gray-500 uppercase">
                         <tr>
                             <th className="py-2 text-start">{t('payments.fees.month')}</th>
@@ -193,6 +194,7 @@ const FeeStatementsPanel = () => {
                         ))}
                     </tbody>
                 </table>
+                </div>
             )}
         </section>
     );

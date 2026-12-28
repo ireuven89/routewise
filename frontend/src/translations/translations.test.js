@@ -16,6 +16,11 @@ describe('translations', () => {
         expect([...heKeys].filter((k) => !enKeys.has(k))).toEqual([]);
     });
 
+    it('has no empty strings', () => {
+        const emptyIn = (lang) => keysOf(lang).filter((k) => get(lang, k) === '');
+        expect([...emptyIn(en), ...emptyIn(he)]).toEqual([]);
+    });
+
     describe('fee statement "Pay now" keys', () => {
         const keys = ['payNow', 'payNowHint', 'opening', 'payFailed', 'payUnavailable', 'alreadyPaid', 'returned', 'refresh'];
 

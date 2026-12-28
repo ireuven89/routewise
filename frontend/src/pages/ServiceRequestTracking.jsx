@@ -1,66 +1,122 @@
-import { useState, useEffect, useCallback } from 'react';
-import { useParams } from 'react-router-dom';
-import { FiCheckCircle, FiClock, FiRefreshCw } from 'react-icons/fi';
+import { useState, useEffect, useCallback, useRef } from 'react';
+import { Link, useParams } from 'react-router-dom';
+import { FiCheck, FiClock, FiLink, FiMapPin, FiRefreshCw, FiSearch, FiTool } from 'react-icons/fi';
 import { serviceRequestsAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
+import PublicHeader from '../components/PublicHeader';
+import { ListSkeleton } from '../components/Skeleton';
+import { Alert, Badge, Button, Card, EmptyState, buttonClass, useFeedback } from '../components/ui';
+import { formatDateTime, formatMoney, serviceTypeLabel } from '../utils/format';
 
-const BRAND = '#1e3a5f';
+// While a request is open, new offers show up without a reload.
+const POLL_MS = 25000;
 
-const BidCard = ({ bid, t, onAward, awarding }) => (
-    <div className="bg-white rounded-2xl shadow-sm p-5 border border-gray-100 flex items-center justify-between gap-4">
-        <div className="min-w-0">
-            <h3 className="text-base font-bold text-gray-900 truncate">{bid.organization_name}</h3>
-            <p className="text-lg font-bold mt-1" style={{ color: BRAND }}>₪{bid.price}</p>
-            {bid.eta_minutes != null && (
-                <p className="flex items-center gap-1 text-xs text-gray-500 mt-1">
-                    <FiClock className="w-3.5 h-3.5" />
-                    {t('requestTracking.eta')}: {bid.eta_minutes} {t('requestTracking.minutes')}
-                </p>
-            )}
-            {bid.message && <p className="text-sm text-gray-500 mt-2">{bid.message}</p>}
+const BidCard = ({ bid, t, language, canAward, onAward, awarding, disabled }) => (
+    <li>
+        <Card className={bid.status === 'awarded' ? 'border-success-700/40' : undefined}>
+            <div className="flex items-start justify-between gap-4">
+                <div className="min-w-0">
+                    <h3 className="text-base font-semibold text-gray-900 break-words">{bid.organization_name}</h3>
+                    {bid.eta_minutes != null && (
+                        <p className="flex items-center gap-1.5 text-sm text-gray-600 mt-1">
+                            <FiClock className="w-4 h-4 flex-shrink-0" aria-hidden="true" />
+                            {t('requestTracking.eta')}: {bid.eta_minutes} {t('requestTracking.minutes')}
+                        </p>
+                    )}
+                </div>
+                <p className="text-xl font-bold text-brand tabular-nums flex-shrink-0">{formatMoney(bid.price, language)}</p>
+            </div>
+            {bid.message && <p className="text-sm text-gray-700 mt-2">{bid.message}</p>}
             {bid.status === 'awarded' && (
-                <span className="inline-block mt-2 text-xs font-semibold text-green-700 bg-green-50 px-2 py-0.5 rounded-full">
-                    {t('leads.bidAwarded')}
+                <Badge tone="success" className="mt-3"><FiCheck className="w-3 h-3" aria-hidden="true" />{t('requestTracking.bidChosen')}</Badge>
+            )}
+            {bid.status === 'rejected' && <Badge className="mt-3">{t('requestTracking.bidNotChosen')}</Badge>}
+            {bid.status === 'submitted' && canAward && (
+                <Button onClick={() => onAward(bid)} loading={awarding} disabled={disabled} className="w-full mt-4">
+                    {awarding ? t('requestTracking.awarding') : t('requestTracking.award')}
+                </Button>
+            )}
+        </Card>
+    </li>
+);
+
+const RequestSummary = ({ request, t }) => (
+    <Card>
+        <h2 className="flex items-center gap-2 text-base font-semibold text-gray-900">
+            <FiTool className="w-4 h-4 text-gray-500" aria-hidden="true" />
+            {serviceTypeLabel(t, request.service_type)}
+        </h2>
+        {request.description && <p className="text-sm text-gray-700 mt-2"><bdi>{request.description}</bdi></p>}
+        <div className="mt-2 flex flex-wrap gap-x-5 gap-y-1 text-sm text-gray-600">
+            {request.address && (
+                <span className="inline-flex items-center gap-1.5">
+                    <FiMapPin className="w-4 h-4 flex-shrink-0" aria-hidden="true" /><bdi>{request.address}</bdi>
                 </span>
             )}
-            {bid.status === 'rejected' && (
-                <span className="inline-block mt-2 text-xs font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">
-                    {t('leads.bidRejected')}
+            {request.preferred_time && (
+                <span className="inline-flex items-center gap-1.5">
+                    <FiClock className="w-4 h-4 flex-shrink-0" aria-hidden="true" />{formatDateTime(request.preferred_time)}
                 </span>
             )}
         </div>
-        {bid.status === 'submitted' && (
-            <button
-                onClick={() => onAward(bid.id)}
-                disabled={awarding}
-                className="flex-shrink-0 text-white text-sm font-semibold px-4 py-2 rounded-xl transition-colors disabled:opacity-50"
-                style={{ background: BRAND }}
-            >
-                {awarding ? t('requestTracking.awarding') : t('requestTracking.award')}
-            </button>
-        )}
-    </div>
+    </Card>
 );
+
+// The link in the address bar is the customer's only way back to this page.
+const KeepLink = ({ t }) => {
+    const { notify } = useFeedback();
+    const [copied, setCopied] = useState(false);
+    const copy = async () => {
+        try {
+            await navigator.clipboard.writeText(window.location.href);
+            setCopied(true);
+            setTimeout(() => setCopied(false), 2000);
+        } catch {
+            notify.error(t('requestTracking.copyFailed'));
+        }
+    };
+    return (
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 rounded-2xl border border-brand-100 bg-brand-50 px-5 py-4">
+            <p className="text-sm text-brand-700">{t('requestTracking.keepLink')}</p>
+            <Button variant="secondary" onClick={copy} className="flex-shrink-0">
+                {copied ? <FiCheck className="w-4 h-4" aria-hidden="true" /> : <FiLink className="w-4 h-4" aria-hidden="true" />}
+                <span aria-live="polite">{copied ? t('dashboard.copied') : t('requestTracking.copyLink')}</span>
+            </Button>
+        </div>
+    );
+};
+
+const STATUS_KEYS = {
+    open: 'requestTracking.statusOpen',
+    awarded: 'requestTracking.statusAwarded',
+    cancelled: 'requestTracking.statusCancelled',
+};
 
 const ServiceRequestTracking = () => {
     const { token } = useParams();
     const { t, language } = useLanguage();
-    const isRTL = language === 'he';
+    const { notify, confirm } = useFeedback();
 
     const [request, setRequest] = useState(null);
     const [bids, setBids] = useState([]);
     const [loading, setLoading] = useState(true);
     const [notFound, setNotFound] = useState(false);
+    const [refreshing, setRefreshing] = useState(false);
     const [awardingId, setAwardingId] = useState(null);
+    const loaded = useRef(false);
 
+    // Resolves to false when it failed. A failed refresh keeps what is already on screen.
     const load = useCallback(async () => {
         try {
             const res = await serviceRequestsAPI.getByToken(token);
+            loaded.current = true;
             setRequest(res.data.request);
             setBids(res.data.bids || []);
             setNotFound(false);
+            return true;
         } catch {
-            setNotFound(true);
+            if (!loaded.current) setNotFound(true);
+            return false;
         } finally {
             setLoading(false);
         }
@@ -70,78 +126,114 @@ const ServiceRequestTracking = () => {
         load();
     }, [load]);
 
-    const handleAward = async (bidId) => {
-        setAwardingId(bidId);
+    const isOpen = request?.status === 'open';
+    useEffect(() => {
+        if (!isOpen || awardingId) return undefined;
+        const timer = setInterval(() => { if (!document.hidden) load(); }, POLL_MS);
+        return () => clearInterval(timer);
+    }, [isOpen, awardingId, load]);
+
+    const refresh = async () => {
+        setRefreshing(true);
+        if (!(await load())) notify.error(t('requestTracking.refreshFailed'));
+        setRefreshing(false);
+    };
+
+    const handleAward = async (bid) => {
+        const ok = await confirm(
+            t('requestTracking.confirmAward', { name: bid.organization_name, price: formatMoney(bid.price, language) }),
+            { title: t('requestTracking.confirmAwardTitle'), confirmLabel: t('requestTracking.award') },
+        );
+        if (!ok) return;
+        setAwardingId(bid.id);
         try {
-            await serviceRequestsAPI.awardBid(token, bidId);
-            await load();
-        } finally {
-            setAwardingId(null);
+            await serviceRequestsAPI.awardBid(token, bid.id);
+        } catch {
+            notify.error(t('requestTracking.awardFailed'));
         }
+        await load();
+        setAwardingId(null);
     };
 
-    const statusLabel = {
-        open: t('requestTracking.statusOpen'),
-        awarded: t('requestTracking.statusAwarded'),
-        cancelled: t('requestTracking.statusCancelled'),
-    };
-
-    const winningBid = bids.find(b => b.status === 'awarded');
+    const winningBid = bids.find((b) => b.status === 'awarded');
 
     return (
-        <div className="min-h-screen bg-gray-50" dir={isRTL ? 'rtl' : 'ltr'}>
-            <div style={{ background: `linear-gradient(160deg, ${BRAND} 0%, #1a4a7a 100%)` }} className="py-10 px-6 text-center">
-                <h1 className="text-3xl font-extrabold text-white">{t('requestTracking.title')}</h1>
-                {request && (
-                    <span className="inline-block mt-3 text-sm font-semibold text-white/90 bg-white/10 px-3 py-1 rounded-full">
-                        {statusLabel[request.status] || request.status}
-                    </span>
-                )}
+        <div className="min-h-screen bg-gray-50">
+            <div className="bg-gradient-to-b from-brand to-brand-500 pb-8">
+                <PublicHeader />
+                <div className="max-w-2xl mx-auto px-4 sm:px-6 pt-3 text-center">
+                    <h1 className="text-2xl sm:text-3xl font-bold text-white">{t('requestTracking.title')}</h1>
+                    {request && (
+                        <span className="inline-block mt-3 text-sm font-semibold text-white bg-white/15 px-3 py-1 rounded-full">
+                            {STATUS_KEYS[request.status] ? t(STATUS_KEYS[request.status]) : request.status}
+                        </span>
+                    )}
+                </div>
             </div>
 
-            <main className="max-w-2xl mx-auto px-6 py-10">
-                {loading && <p className="text-center text-gray-500">{t('requestTracking.loading')}</p>}
-                {notFound && !loading && <p className="text-center text-gray-500">{t('requestTracking.notFound')}</p>}
+            <main className="max-w-2xl mx-auto px-4 sm:px-6 py-6 space-y-6">
+                {loading && <ListSkeleton rows={3} label={t('requestTracking.loading')} />}
+
+                {notFound && !loading && (
+                    <Card padded={false}>
+                        <EmptyState icon={FiSearch} title={t('requestTracking.notFound')} hint={t('requestTracking.notFoundHint')}
+                            action={(
+                                <div className="flex flex-col sm:flex-row gap-2">
+                                    <Button variant="secondary" onClick={() => { setLoading(true); load(); }}>{t('common.retry')}</Button>
+                                    <Link to="/find-service" className={buttonClass('primary')}>{t('requestTracking.newRequest')}</Link>
+                                </div>
+                            )} />
+                    </Card>
+                )}
 
                 {request && !loading && (
                     <>
                         {request.status === 'awarded' && winningBid && (
-                            <div className="bg-green-50 border border-green-200 rounded-2xl p-4 mb-6 flex items-center gap-3">
-                                <FiCheckCircle className="w-6 h-6 text-green-600 flex-shrink-0" />
-                                <p className="text-sm text-green-800">
-                                    {t('requestTracking.awardedTo', { name: winningBid.organization_name })}
-                                </p>
-                            </div>
+                            <Alert tone="success">
+                                <p className="font-semibold">{t('requestTracking.awardedTo', { name: winningBid.organization_name })}</p>
+                                <p className="font-normal mt-0.5">{t('requestTracking.awardedNext')}</p>
+                            </Alert>
                         )}
 
-                        <div className="flex items-center justify-between mb-4">
-                            <h2 className="text-sm font-bold text-gray-700 uppercase tracking-wide">
-                                {t('requestTracking.bidsHeading')}
-                            </h2>
-                            <button
-                                onClick={load}
-                                className="flex items-center gap-1.5 text-xs font-medium text-gray-500 hover:text-gray-700"
-                            >
-                                <FiRefreshCw className="w-3.5 h-3.5" />
-                                {t('requestTracking.refresh')}
-                            </button>
-                        </div>
+                        <RequestSummary request={request} t={t} />
+                        {isOpen && <KeepLink t={t} />}
 
-                        {bids.length === 0 ? (
-                            <p className="text-center text-gray-500 py-10">{t('requestTracking.noBidsYet')}</p>
-                        ) : (
-                            <div className="space-y-4">
-                                {bids.map(bid => (
-                                    <BidCard
-                                        key={bid.id}
-                                        bid={bid}
-                                        t={t}
-                                        awarding={awardingId === bid.id}
-                                        onAward={request.status === 'open' ? handleAward : () => {}}
-                                    />
-                                ))}
+                        <section>
+                            <div className="flex items-center justify-between mb-2">
+                                <h2 className="text-base font-semibold text-gray-900">
+                                    {t('requestTracking.bidsHeading')}
+                                    {bids.length > 0 && <span className="text-gray-600 font-medium"> ({bids.length})</span>}
+                                </h2>
+                                {isOpen && (
+                                    <Button variant="ghost" size="sm" onClick={refresh} loading={refreshing}>
+                                        <FiRefreshCw className="w-4 h-4" aria-hidden="true" />
+                                        {t('requestTracking.refresh')}
+                                    </Button>
+                                )}
                             </div>
-                        )}
+
+                            {bids.length === 0 ? (
+                                <Card padded={false}>
+                                    <EmptyState icon={FiClock} title={t('requestTracking.noBidsYet')}
+                                        hint={isOpen ? t('requestTracking.noBidsHint') : undefined} />
+                                </Card>
+                            ) : (
+                                <ul className="space-y-3">
+                                    {bids.map((bid) => (
+                                        <BidCard
+                                            key={bid.id}
+                                            bid={bid}
+                                            t={t}
+                                            language={language}
+                                            canAward={isOpen}
+                                            awarding={awardingId === bid.id}
+                                            disabled={awardingId !== null}
+                                            onAward={handleAward}
+                                        />
+                                    ))}
+                                </ul>
+                            )}
+                        </section>
                     </>
                 )}
             </main>

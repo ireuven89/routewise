@@ -1,17 +1,21 @@
-import React, { useState, useEffect, useCallback } from 'react';
-import { FaCheckCircle, FaPhone } from 'react-icons/fa';
-import axios from 'axios';
+import { useCallback, useState } from 'react';
+import { addHours, format, startOfHour } from 'date-fns';
 import { serviceCallsAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
+import useGoogleMapsKey from '../hooks/useGoogleMapsKey';
+import { DEFAULT_COUNTRY_CODE, formatPhone } from '../utils/phone';
 import GooglePlacesAutocomplete from './GooglePlacesAutocomplete';
-import { loadGoogleMapsScript } from '../utils/googleMaps';
+import { Alert, Button, Field, Input, Modal, PhoneInput, Select, Textarea } from './ui';
 
+// One form for a phone call: finds or creates the customer and schedules the job.
 const ServiceCallModal = ({ workers, onSuccess, onClose }) => {
     const { t } = useLanguage();
+    const googleMapsKey = useGoogleMapsKey();
 
-    const [formData, setFormData] = useState({
+    const [formData, setFormData] = useState(() => ({
         customerName: '',
-        phone: '',
+        countryCode: DEFAULT_COUNTRY_CODE,
+        phoneNumber: '',
         email: '',
         address: '',
         latitude: null,
@@ -21,47 +25,19 @@ const ServiceCallModal = ({ workers, onSuccess, onClose }) => {
         address_components: null,
         title: '',
         description: '',
-        scheduledDate: '',
+        scheduledDate: format(addHours(startOfHour(new Date()), 1), "yyyy-MM-dd'T'HH:mm"),
         priority: 'medium',
         technicianId: '',
-    });
+    }));
+    const [errors, setErrors] = useState({});
     const [submitting, setSubmitting] = useState(false);
-    const [error, setError] = useState('');
-    const [successData, setSuccessData] = useState(null);
-    const [googleMapsKey, setGoogleMapsKey] = useState('');
-    const [googleMapsLoaded, setGoogleMapsLoaded] = useState(false);
+    const [failed, setFailed] = useState(false);
 
-    useEffect(() => {
-        const handleKeyDown = (e) => {
-            if (e.key === 'Escape') onClose();
-        };
-        document.addEventListener('keydown', handleKeyDown);
-        return () => document.removeEventListener('keydown', handleKeyDown);
-    }, [onClose]);
-
-    useEffect(() => {
-        const loadGoogleMaps = async () => {
-            try {
-                const token = localStorage.getItem('token');
-                const response = await axios.get(`${process.env.REACT_APP_API_URL || 'http://localhost:8080'}/api/v1/config/google-maps`, {
-                    headers: { Authorization: `Bearer ${token}` },
-                });
-                if (response.data.enabled && response.data.api_key) {
-                    setGoogleMapsKey(response.data.api_key);
-                    await loadGoogleMapsScript(response.data.api_key);
-                    setGoogleMapsLoaded(true);
-                }
-            } catch {
-                setGoogleMapsLoaded(false);
-            }
-        };
-        loadGoogleMaps();
-    }, []);
-
-    const handleChange = (e) => {
-        const { name, value } = e.target;
+    const set = (name, value) => {
         setFormData((prev) => ({ ...prev, [name]: value }));
+        if (errors[name]) setErrors((prev) => ({ ...prev, [name]: undefined }));
     };
+    const handleChange = (e) => set(e.target.name, e.target.value);
 
     const handleAddressSelect = useCallback((addressData) => {
         setFormData((prev) => ({
@@ -77,14 +53,22 @@ const ServiceCallModal = ({ workers, onSuccess, onClose }) => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
-        setSubmitting(true);
-        setError('');
+        const next = {};
+        if (!formData.customerName.trim()) next.customerName = t('customers.nameRequired');
+        if (!formData.phoneNumber.trim()) next.phoneNumber = t('customers.phoneRequired');
+        if (!formData.title.trim()) next.title = t('jobs.titleRequired');
+        if (!formData.scheduledDate) next.scheduledDate = t('jobs.scheduledRequired');
+        setErrors(next);
+        if (Object.keys(next).length) return;
 
+        setSubmitting(true);
+        setFailed(false);
         try {
-            const payload = {
+            const res = await serviceCallsAPI.create({
                 customer: {
-                    name: formData.customerName,
-                    phone: formData.phone,
+                    name: formData.customerName.trim(),
+                    // Same +972… format customers are saved in, so an existing customer is found by phone.
+                    phone: formatPhone(formData.countryCode, formData.phoneNumber),
                     email: formData.email,
                     address: formData.address,
                     latitude: formData.latitude,
@@ -94,267 +78,109 @@ const ServiceCallModal = ({ workers, onSuccess, onClose }) => {
                     address_components: formData.address_components,
                 },
                 job: {
-                    title: formData.title,
+                    title: formData.title.trim(),
                     description: formData.description,
                     scheduled_date: new Date(formData.scheduledDate).toISOString(),
                     priority: formData.priority,
                     status: 'scheduled',
                 },
                 technician_id: formData.technicianId ? Number(formData.technicianId) : null,
-            };
-
-            const res = await serviceCallsAPI.create(payload);
-            setSuccessData(res.data);
+            });
+            onSuccess(res.data);
         } catch (err) {
-            setError(err.response?.data?.error || t('serviceCall.error'));
-        } finally {
+            console.error('Failed to create service call:', err);
+            setFailed(true);
             setSubmitting(false);
         }
     };
 
     const activeWorkers = (workers || []).filter((w) => w.is_active);
+    const sectionTitle = 'text-sm font-semibold text-gray-900 mb-3';
 
-    // ── Success State ────────────────────────────────────────────────────────
-    if (successData) {
-        return (
-            <div
-                className="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center p-4 z-50"
-                onClick={onClose}
-            >
-                <div
-                    className="bg-white rounded-lg max-w-md w-full"
-                    onClick={(e) => e.stopPropagation()}
-                >
-                    <div className="px-6 py-10 text-center">
-                        <div className="w-16 h-16 bg-emerald-100 rounded-full flex items-center justify-center mx-auto mb-4">
-                            <FaCheckCircle className="w-8 h-8 text-emerald-500" />
-                        </div>
-                        <h3 className="text-xl font-semibold text-gray-900 mb-2">
-                            {t('serviceCall.successTitle')}
-                        </h3>
-                        <p className="text-gray-600 mb-1">
-                            {t('serviceCall.successMessage', { jobId: successData.job_id })}
-                        </p>
-                        <p className="text-sm text-gray-500">
-                            {successData.customer_created
-                                ? t('serviceCall.customerNew')
-                                : t('serviceCall.customerExisting')}
-                        </p>
-                        <button
-                            onClick={() => onSuccess(successData)}
-                            className="mt-6 px-6 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 font-medium"
-                        >
-                            {t('serviceCall.done')}
-                        </button>
-                    </div>
-                </div>
-            </div>
-        );
-    }
-
-    // ── Form State ───────────────────────────────────────────────────────────
     return (
-        <div
-            className="fixed inset-0 bg-gray-500 bg-opacity-75 flex items-center justify-center p-4 z-50"
-            onClick={onClose}
+        <Modal
+            title={t('serviceCall.title')}
+            subtitle={t('dashboard.newServiceCallSub')}
+            onClose={onClose}
+            onSubmit={handleSubmit}
+            closeLabel={t('common.close')}
+            size="lg"
+            footer={(
+                <>
+                    <Button variant="secondary" onClick={onClose}>{t('serviceCall.cancel')}</Button>
+                    <Button type="submit" loading={submitting}>
+                        {submitting ? t('serviceCall.submitting') : t('serviceCall.submit')}
+                    </Button>
+                </>
+            )}
         >
-            <div
-                className="bg-white rounded-lg max-w-2xl w-full max-h-[90vh] overflow-y-auto"
-                onClick={(e) => e.stopPropagation()}
-            >
-                {/* Header */}
-                <div className="px-6 py-4 border-b border-gray-200 flex items-center gap-3">
-                    <div className="w-9 h-9 bg-orange-100 rounded-lg flex items-center justify-center">
-                        <FaPhone className="w-4 h-4 text-orange-600" />
-                    </div>
-                    <h2 className="text-xl font-semibold text-gray-900">
-                        {t('serviceCall.title')}
-                    </h2>
-                </div>
+            <div className="space-y-6">
+                {failed && <Alert>{t('serviceCall.error')}</Alert>}
 
-                <form onSubmit={handleSubmit} className="px-6 py-4 space-y-4">
-                    {/* Error banner */}
-                    {error && (
-                        <div className="bg-red-50 border border-red-200 text-red-700 px-4 py-3 rounded-md text-sm">
-                            {error}
-                        </div>
-                    )}
-
-                    {/* ── Customer Information ────────────────────────────── */}
-                    <div>
-                        <h3 className="text-sm font-semibold text-gray-900 mb-3 uppercase tracking-wide">
-                            {t('serviceCall.customerInfo')}
-                        </h3>
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700">
-                                    {t('serviceCall.customerName')}
-                                </label>
-                                <input
-                                    type="text"
-                                    name="customerName"
-                                    value={formData.customerName}
-                                    onChange={handleChange}
-                                    required
-                                    placeholder={t('serviceCall.customerNamePlaceholder')}
-                                    className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700">
-                                    {t('serviceCall.phone')}
-                                </label>
-                                <input
-                                    type="tel"
-                                    name="phone"
-                                    value={formData.phone}
-                                    onChange={handleChange}
-                                    required
-                                    placeholder={t('serviceCall.phonePlaceholder')}
-                                    className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700">
-                                    {t('serviceCall.email')}
-                                </label>
-                                <input
-                                    type="email"
-                                    name="email"
-                                    value={formData.email}
-                                    onChange={handleChange}
-                                    placeholder={t('serviceCall.emailPlaceholder')}
-                                    className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700">
-                                    {t('serviceCall.address')}
-                                </label>
-                                {googleMapsLoaded && googleMapsKey ? (
-                                    <GooglePlacesAutocomplete
-                                        onChange={handleAddressSelect}
-                                        placeholder={t('serviceCall.addressPlaceholder')}
-                                        apiKey={googleMapsKey}
-                                    />
-                                ) : (
-                                    <input
-                                        type="text"
-                                        name="address"
-                                        value={formData.address}
-                                        onChange={handleChange}
-                                        placeholder={t('serviceCall.addressPlaceholder')}
-                                        className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                                    />
-                                )}
-                            </div>
-                        </div>
+                <section>
+                    <h3 className={sectionTitle}>{t('serviceCall.customerInfo')}</h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <Field label={t('serviceCall.customerName')} required error={errors.customerName}>
+                            <Input name="customerName" value={formData.customerName} onChange={handleChange} autoComplete="off" />
+                        </Field>
+                        <Field label={t('serviceCall.phone')} required error={errors.phoneNumber}>
+                            <PhoneInput
+                                countryCode={formData.countryCode}
+                                number={formData.phoneNumber}
+                                onCountryChange={(v) => set('countryCode', v)}
+                                onNumberChange={(v) => set('phoneNumber', v)}
+                                countryLabel={t('common.countryCode')}
+                                placeholder={t('serviceCall.phonePlaceholder')}
+                            />
+                        </Field>
+                        <Field label={t('serviceCall.address')}>
+                            {googleMapsKey ? (
+                                <GooglePlacesAutocomplete onChange={handleAddressSelect}
+                                    placeholder={t('serviceCall.addressPlaceholder')} apiKey={googleMapsKey} />
+                            ) : (
+                                <Input name="address" value={formData.address} onChange={handleChange}
+                                    placeholder={t('serviceCall.addressPlaceholder')} />
+                            )}
+                        </Field>
+                        <Field label={t('serviceCall.email')}>
+                            <Input type="email" name="email" value={formData.email} onChange={handleChange} autoComplete="off" />
+                        </Field>
                     </div>
+                </section>
 
-                    {/* ── Job Details ──────────────────────────────────────── */}
-                    <div>
-                        <h3 className="text-sm font-semibold text-gray-900 mb-3 uppercase tracking-wide">
-                            {t('serviceCall.jobDetails')}
-                        </h3>
-                        <div className="space-y-4">
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700">
-                                    {t('serviceCall.jobTitle')}
-                                </label>
-                                <input
-                                    type="text"
-                                    name="title"
-                                    value={formData.title}
-                                    onChange={handleChange}
-                                    required
-                                    placeholder={t('serviceCall.jobTitlePlaceholder')}
-                                    className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                                />
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700">
-                                    {t('serviceCall.description')}
-                                </label>
-                                <textarea
-                                    name="description"
-                                    value={formData.description}
-                                    onChange={handleChange}
-                                    rows={3}
-                                    placeholder={t('serviceCall.descriptionPlaceholder')}
-                                    className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                                />
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700">
-                                        {t('serviceCall.scheduledDate')}
-                                    </label>
-                                    <input
-                                        type="datetime-local"
-                                        name="scheduledDate"
-                                        value={formData.scheduledDate}
-                                        onChange={handleChange}
-                                        required
-                                        className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                                    />
-                                </div>
-                                <div>
-                                    <label className="block text-sm font-medium text-gray-700">
-                                        {t('serviceCall.priority')}
-                                    </label>
-                                    <select
-                                        name="priority"
-                                        value={formData.priority}
-                                        onChange={handleChange}
-                                        className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                                    >
-                                        <option value="low">{t('serviceCall.priorityLow')}</option>
-                                        <option value="medium">{t('serviceCall.priorityMedium')}</option>
-                                        <option value="high">{t('serviceCall.priorityHigh')}</option>
-                                    </select>
-                                </div>
-                            </div>
-                            <div>
-                                <label className="block text-sm font-medium text-gray-700">
-                                    {t('serviceCall.technician')}
-                                </label>
-                                <select
-                                    name="technicianId"
-                                    value={formData.technicianId}
-                                    onChange={handleChange}
-                                    className="mt-1 block w-full border-gray-300 rounded-md shadow-sm focus:ring-blue-500 focus:border-blue-500"
-                                >
-                                    <option value="">{t('serviceCall.selectTechnician')}</option>
-                                    {activeWorkers.map((w) => (
-                                        <option key={w.id} value={w.id}>
-                                            {w.name}
-                                        </option>
-                                    ))}
-                                </select>
-                            </div>
-                        </div>
+                <section>
+                    <h3 className={sectionTitle}>{t('serviceCall.jobDetails')}</h3>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <Field label={t('serviceCall.jobTitle')} required error={errors.title} className="sm:col-span-2">
+                            <Input name="title" value={formData.title} onChange={handleChange}
+                                placeholder={t('serviceCall.jobTitlePlaceholder')} />
+                        </Field>
+                        <Field label={t('serviceCall.description')} className="sm:col-span-2">
+                            <Textarea name="description" value={formData.description} onChange={handleChange}
+                                placeholder={t('serviceCall.descriptionPlaceholder')} />
+                        </Field>
+                        <Field label={t('serviceCall.scheduledDate')} required error={errors.scheduledDate}>
+                            <Input type="datetime-local" name="scheduledDate" value={formData.scheduledDate} onChange={handleChange} />
+                        </Field>
+                        <Field label={t('serviceCall.technician')}>
+                            <Select name="technicianId" value={formData.technicianId} onChange={handleChange}>
+                                <option value="">{t('serviceCall.selectTechnician')}</option>
+                                {activeWorkers.map((w) => (
+                                    <option key={w.id} value={w.id}>{w.name}</option>
+                                ))}
+                            </Select>
+                        </Field>
+                        <Field label={t('serviceCall.priority')}>
+                            <Select name="priority" value={formData.priority} onChange={handleChange}>
+                                <option value="low">{t('serviceCall.priorityLow')}</option>
+                                <option value="medium">{t('serviceCall.priorityMedium')}</option>
+                                <option value="high">{t('serviceCall.priorityHigh')}</option>
+                            </Select>
+                        </Field>
                     </div>
-
-                    {/* ── Buttons ──────────────────────────────────────────── */}
-                    <div className="flex justify-end gap-3 pt-4">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="px-4 py-2 border border-gray-300 rounded-md text-gray-700 hover:bg-gray-50"
-                        >
-                            {t('serviceCall.cancel')}
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={submitting}
-                            className="px-4 py-2 bg-blue-600 text-white rounded-md hover:bg-blue-700 disabled:opacity-50"
-                        >
-                            {submitting ? t('serviceCall.submitting') : t('serviceCall.submit')}
-                        </button>
-                    </div>
-                </form>
+                </section>
             </div>
-        </div>
+        </Modal>
     );
 };
 
