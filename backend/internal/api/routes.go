@@ -110,6 +110,8 @@ func SetupRoutes(router *gin.Engine, h handlers.Handlers) {
 			// Find-service bidding: org-side leads/bids
 			orgOnly.GET("/leads", h.ServiceRequest.ListLeads)
 			orgOnly.PUT("/leads/:id/bid", h.ServiceRequest.UpsertBid)
+			orgOnly.GET("/leads/results", h.ServiceRequest.ListResults)
+			orgOnly.POST("/leads/:id/seen", h.ServiceRequest.AcknowledgeWin)
 
 			// Payments: customer pays the organization, RouteWise keeps a platform fee
 			orgOnly.POST("/jobs/:id/payments", h.Payment.RequestForJob)

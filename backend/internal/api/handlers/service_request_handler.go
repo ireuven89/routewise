@@ -31,6 +31,7 @@ type createServiceRequestRequest struct {
 	Longitude     float64    `json:"longitude" binding:"required"`
 	Address       string     `json:"address"`
 	PreferredTime *time.Time `json:"preferred_time"`
+	Language      string     `json:"language"`
 }
 
 // Create handles POST /api/v1/public/service-requests (public, no auth).
@@ -50,6 +51,7 @@ func (h *ServiceRequestHandler) Create(c *gin.Context) {
 		Longitude:     req.Longitude,
 		Address:       req.Address,
 		PreferredTime: req.PreferredTime,
+		Language:      req.Language,
 	})
 	if err != nil {
 		if errors.Is(err, service.ErrServiceRequestValidation) {
@@ -143,6 +145,35 @@ func (h *ServiceRequestHandler) ListLeads(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"leads": leads})
+}
+
+// ListResults handles GET /api/v1/leads/results: leads the org won or wasn't chosen for.
+func (h *ServiceRequestHandler) ListResults(c *gin.Context) {
+	results, err := h.service.ListResultsForOrg(c.Request.Context(), c.GetUint("organization_id"))
+	if err != nil {
+		sentry.CaptureException(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to load lead results"})
+		return
+	}
+	c.JSON(http.StatusOK, gin.H{"results": results})
+}
+
+// AcknowledgeWin handles POST /api/v1/leads/:id/seen: the org saw that it won this lead.
+func (h *ServiceRequestHandler) AcknowledgeWin(c *gin.Context) {
+	id, ok := uintParam(c, "id", "invalid lead id")
+	if !ok {
+		return
+	}
+	err := h.service.AcknowledgeWin(c.Request.Context(), c.GetUint("organization_id"), id)
+	switch {
+	case errors.Is(err, repository.ErrBidNotFound):
+		c.JSON(http.StatusNotFound, gin.H{"error": "lead not found"})
+	case err != nil:
+		sentry.CaptureException(err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "failed to update lead"})
+	default:
+		c.JSON(http.StatusOK, gin.H{"message": "ok"})
+	}
 }
 
 type upsertBidRequest struct {

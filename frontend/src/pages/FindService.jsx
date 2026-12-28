@@ -60,6 +60,7 @@ const ProviderCard = ({ provider, t, language }) => {
 // Posts the job to every provider in the area and, on success, opens the customer's
 // tracking page where offers will appear.
 const PostJobModal = ({ serviceType, description, requestedTime, location, address, t, onClose }) => {
+    const { language } = useLanguage();
     const navigate = useNavigate();
     const [name, setName] = useState('');
     const [phone, setPhone] = useState('');
@@ -79,6 +80,7 @@ const PostJobModal = ({ serviceType, description, requestedTime, location, addre
                 latitude: location.latitude,
                 longitude: location.longitude,
                 address,
+                language, // for the texts we send them
                 // The API needs a full timestamp; the picker gives local time without a zone.
                 preferred_time: requestedTime ? new Date(requestedTime).toISOString() : null,
             });

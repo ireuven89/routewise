@@ -17,10 +17,12 @@ import { customersAPI, dashboardAPI, jobsAPI, workersAPI } from '../api/client';
 import { needsTechnician } from './Jobs';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useOnNewWin } from '../context/LeadResultsContext';
 import { industryLabels } from '../utils/industry';
 import { formatLongDate, formatMoney, formatTime, jobTitle, localeFor } from '../utils/format';
 import ServiceCallModal from '../components/ServiceCallModal';
 import JobModal from '../components/JobModal';
+import WonLeadsAlert from '../components/WonLeadsAlert';
 import CustomerModal from '../components/CustomerModal';
 import WorkerModal from '../components/WorkerModal';
 import { Avatar, Button, Card, CardHeader, EmptyState, ErrorState, StatusChip, buttonClass, useFeedback } from '../components/ui';
@@ -105,6 +107,7 @@ const Dashboard = () => {
     useEffect(() => {
         fetchDashboardData();
     }, [fetchDashboardData]);
+    useOnNewWin(fetchDashboardData);
 
     // Saves from a dialog: close it and refresh, or keep it open and say what went wrong.
     const save = (request, successKey, errorKey) => async (data) => {
@@ -144,6 +147,8 @@ const Dashboard = () => {
                         </button>
                     </div>
                 </div>
+
+                <WonLeadsAlert />
 
                 {failed && (
                     <Card padded={false}>

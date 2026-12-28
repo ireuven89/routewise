@@ -144,8 +144,8 @@ func TestServiceRequestBidding_AwardHandsLeadToWinner(t *testing.T) {
 	})
 
 	// Both providers are alerted over WhatsApp, the customer gets a tracking link by SMS.
-	waitForMessage(t, winner.phone, "whatsapp", "New hvac lead")
-	waitForMessage(t, loser.phone, "whatsapp", "New hvac lead")
+	waitForMessage(t, winner.phone, "whatsapp", "ליד חדש באזור שלכם: מיזוג אוויר")
+	waitForMessage(t, loser.phone, "whatsapp", "ליד חדש באזור שלכם: מיזוג אוויר")
 	waitForMessage(t, customerPhone, "sms", "/find-service/requests/"+token)
 
 	// Bidders see the lead, but not the customer's contact details.
@@ -228,15 +228,15 @@ func TestServiceRequestBidding_AwardHandsLeadToWinner(t *testing.T) {
 	}
 
 	// Only the winner receives the customer's contact details.
-	won := waitForMessage(t, winner.phone, "whatsapp", "You won the lead")
+	won := waitForMessage(t, winner.phone, "whatsapp", "זכיתם בעבודה")
 	if !strings.Contains(won.Body, customerPhone) || !strings.Contains(won.Body, "Dana") {
 		t.Errorf("winner's message lacks customer contact: %q", won.Body)
 	}
-	lost := waitForMessage(t, loser.phone, "whatsapp", "awarded to another provider")
+	lost := waitForMessage(t, loser.phone, "whatsapp", "בחר בספק אחר")
 	if strings.Contains(lost.Body, customerPhone) {
 		t.Errorf("loser's message leaks customer phone: %q", lost.Body)
 	}
-	waitForMessage(t, customerPhone, "sms", "You selected Winner HVAC")
+	waitForMessage(t, customerPhone, "sms", "בחרתם ב-Winner HVAC")
 }
 
 func TestServiceRequestBidding_ReturningCustomerIsReused(t *testing.T) {
@@ -318,4 +318,86 @@ func containsJob(jobs []struct {
 		}
 	}
 	return false
+}
+
+type leadResult struct {
+	RequestID     uint   `json:"request_id"`
+	Won           bool   `json:"won"`
+	Seen          bool   `json:"seen"`
+	CustomerName  string `json:"customer_name"`
+	CustomerPhone string `json:"customer_phone"`
+	JobID         *uint  `json:"job_id"`
+}
+
+func leadResults(t *testing.T, p provider) []leadResult {
+	t.Helper()
+	var out struct {
+		Results []leadResult `json:"results"`
+	}
+	expectStatus(t, doJSON(t, http.MethodGet, "/leads/results", p.token, nil, &out), http.StatusOK, "lead results")
+	return out.Results
+}
+
+func TestLeadResults(t *testing.T) {
+	// Tiberias
+	winner := registerProvider(t, "Result Winner", 32.7922, 35.5312)
+	loser := registerProvider(t, "Result Loser", 32.7922, 35.5312)
+	customerPhone := "+972500000404"
+	requestID, token := postServiceRequest(t, postJob{
+		name: "Gal", phone: customerPhone, address: "HaGalil 1, Tiberias", lat: 32.79, lng: 35.53,
+	})
+	bid := submitBid(t, winner, requestID, 350, 30)
+	submitBid(t, loser, requestID, 450, 60)
+	if got := leadResults(t, winner); len(got) != 0 {
+		t.Fatalf("undecided bid listed as a result: %+v", got)
+	}
+	expectStatus(t, award(t, token, bid), http.StatusOK, "award")
+	jobID, _ := awardedJob(t, requestID)
+
+	won := leadResults(t, winner)
+	if len(won) != 1 || !won[0].Won || won[0].Seen || won[0].CustomerName != "Gal" || won[0].CustomerPhone != customerPhone ||
+		won[0].JobID == nil || *won[0].JobID != jobID {
+		t.Fatalf("winner's result: %+v", won)
+	}
+	lost := leadResults(t, loser)
+	if len(lost) != 1 || lost[0].Won || !lost[0].Seen || lost[0].CustomerName != "" || lost[0].CustomerPhone != "" || lost[0].JobID != nil {
+		t.Fatalf("loser's result must not carry customer details: %+v", lost)
+	}
+
+	seen := fmt.Sprintf("/leads/%d/seen", requestID)
+	expectStatus(t, doJSON(t, http.MethodPost, seen, loser.token, nil, nil), http.StatusNotFound, "loser acknowledges")
+	if leadResults(t, winner)[0].Seen {
+		t.Fatal("another organization turned off the winner's alert")
+	}
+
+	// An alert nobody acknowledged stays, however old; an acknowledged one ages out.
+	if _, err := testDB.Exec(`UPDATE service_request_bids SET updated_at = NOW() - INTERVAL '40 days' WHERE service_request_id = $1`, requestID); err != nil {
+		t.Fatal(err)
+	}
+	if got := leadResults(t, winner); len(got) != 1 {
+		t.Fatalf("unacknowledged win disappeared: %+v", got)
+	}
+	for i := 0; i < 2; i++ {
+		expectStatus(t, doJSON(t, http.MethodPost, seen, winner.token, nil, nil), http.StatusOK, "winner acknowledges")
+	}
+	if got := leadResults(t, winner); len(got) != 0 {
+		t.Fatalf("old acknowledged win still listed: %+v", got)
+	}
+}
+
+func TestCustomerTextsFollowTheirLanguage(t *testing.T) {
+	// Eilat coast: no providers needed, the tracking link goes out regardless.
+	for phone, tt := range map[string]struct{ language, want string }{
+		"+972500000501": {"en", "your air conditioning request"},
+		"+972500000502": {"he", "הבקשה שלכם"},
+		"+972500000503": {"", "הבקשה שלכם"},
+		"+972500000504": {"xx", "הבקשה שלכם"},
+	} {
+		status := doJSON(t, http.MethodPost, "/public/service-requests", "", map[string]interface{}{
+			"service_type": "hvac", "customer_name": "Lee", "customer_phone": phone,
+			"latitude": 28.0, "longitude": 34.4, "language": tt.language,
+		}, nil)
+		expectStatus(t, status, http.StatusCreated, "post in "+tt.language)
+		waitForMessage(t, phone, "sms", tt.want)
+	}
 }

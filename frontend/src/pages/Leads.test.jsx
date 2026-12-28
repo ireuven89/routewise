@@ -14,6 +14,8 @@ jest.mock('../api/client', () => ({
     leadsAPI: {
         getAll: jest.fn(),
         upsertBid: jest.fn(),
+        getResults: jest.fn(),
+        markSeen: jest.fn(),
     },
     authAPI: {
         login: jest.fn(),

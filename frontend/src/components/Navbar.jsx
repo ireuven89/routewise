@@ -5,6 +5,7 @@ import {
 } from 'react-icons/fi';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useLeadResults } from '../context/LeadResultsContext';
 import { industryLabels } from '../utils/industry';
 import LanguageToggle from './LanguageToggle';
 import { Button, Modal } from './ui';
@@ -12,11 +13,24 @@ import cx from './ui/cx';
 
 const FOCUS = 'focus:outline-none focus-visible:ring-2 focus-visible:ring-brand-500';
 
+// How many won leads nobody has acknowledged yet.
+const WinCount = ({ count, className }) => {
+    const { t } = useLanguage();
+    if (!count) return null;
+    return (
+        <span className={cx('inline-flex items-center justify-center min-w-[1.25rem] h-5 px-1 rounded-full bg-success-700 text-white text-xs font-bold tabular-nums', className)}>
+            <span aria-hidden="true">{count > 9 ? '9+' : count}</span>
+            <span className="sr-only">{t('leads.wonCount', { count })}</span>
+        </span>
+    );
+};
+
 // Desktop: every section across the top. Below 1024px: the four most used sections in a tab
 // bar at the bottom of the screen, and everything else behind its Menu button.
 const Navbar = () => {
     const { user, organization, isPlatformAdmin, logout } = useAuth();
     const { t } = useLanguage();
+    const { wins } = useLeadResults();
     const navigate = useNavigate();
     const { pathname } = useLocation();
     const [menuOpen, setMenuOpen] = useState(false);
@@ -35,7 +49,7 @@ const Navbar = () => {
         { to: '/jobs', label: labels.jobs, icon: FiBriefcase, tab: true },
         { to: '/customers', label: t('nav.customers'), icon: FiUsers, tab: true },
         { to: '/technicians', label: labels.workers, icon: FiTool },
-        { to: '/leads', label: t('nav.leads'), icon: FiInbox, tab: true },
+        { to: '/leads', label: t('nav.leads'), icon: FiInbox, tab: true, count: wins.length },
         { to: '/payments', label: t('nav.payments'), icon: FiCreditCard },
         { to: '/settings', label: t('nav.settings'), icon: FiSettings },
         ...(isPlatformAdmin ? [{ to: '/admin', label: t('nav.admin'), icon: FiShield }] : []),
@@ -50,7 +64,7 @@ const Navbar = () => {
                     <Link to="/dashboard" className={cx('text-xl font-bold text-brand rounded', FOCUS)}>RouteWise</Link>
 
                     <nav className="hidden lg:flex self-stretch flex-1 gap-1" aria-label={t('nav.main')}>
-                        {sections.map(({ to, label }) => (
+                        {sections.map(({ to, label, count }) => (
                             <NavLink key={to} to={to} className={({ isActive }) => cx(
                                 'inline-flex items-center px-2.5 xl:px-3 border-b-2 -mb-px text-sm whitespace-nowrap transition-colors', FOCUS, 'focus-visible:ring-inset',
                                 isActive
@@ -58,6 +72,7 @@ const Navbar = () => {
                                     : 'border-transparent text-gray-600 font-medium hover:text-gray-900 hover:border-gray-300',
                             )}>
                                 {label}
+                                <WinCount count={count} className="ms-1.5" />
                             </NavLink>
                         ))}
                     </nav>
@@ -79,12 +94,15 @@ const Navbar = () => {
             <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white border-t border-gray-200 pb-[env(safe-area-inset-bottom)]"
                 aria-label={t('nav.quick')}>
                 <div className="max-w-lg mx-auto grid grid-cols-5">
-                    {tabs.map(({ to, label, icon: Icon }) => (
+                    {tabs.map(({ to, label, icon: Icon, count }) => (
                         <NavLink key={to} to={to} className={({ isActive }) => cx(
                             'flex flex-col items-center justify-center gap-1 h-16 px-1 text-xs', FOCUS, 'focus-visible:ring-inset',
                             isActive ? 'text-brand font-bold' : 'text-gray-600 font-medium',
                         )}>
-                            <Icon className="w-5 h-5" aria-hidden="true" />
+                            <span className="relative">
+                                <Icon className="w-5 h-5" aria-hidden="true" />
+                                <WinCount count={count} className="absolute -top-2 start-3" />
+                            </span>
                             <span className="truncate max-w-full">{label}</span>
                         </NavLink>
                     ))}
@@ -100,13 +118,14 @@ const Navbar = () => {
             {menuOpen && (
                 <Modal title={companyName || t('nav.menu')} size="sm" closeLabel={t('common.closeMenu')} onClose={() => setMenuOpen(false)}>
                     <nav aria-label={t('nav.menu')} className="-mx-2">
-                        {sections.map(({ to, label, icon: Icon }) => (
+                        {sections.map(({ to, label, icon: Icon, count }) => (
                             <NavLink key={to} to={to} className={({ isActive }) => cx(
                                 'flex items-center gap-3 h-12 px-3 rounded-xl text-base', FOCUS,
                                 isActive ? 'bg-brand-50 text-brand font-semibold' : 'text-gray-700 hover:bg-gray-50',
                             )}>
                                 <Icon className="w-5 h-5" aria-hidden="true" />
                                 {label}
+                                <WinCount count={count} className="ms-auto" />
                             </NavLink>
                         ))}
                     </nav>

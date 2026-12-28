@@ -27,6 +27,7 @@ type CreateServiceRequestInput struct {
 	Longitude     float64
 	Address       string
 	PreferredTime *time.Time
+	Language      string // "he" or "en"; anything else means Hebrew
 }
 
 type SubmitBidInput struct {
@@ -73,7 +74,13 @@ func (s *ServiceRequestService) CreateRequest(ctx context.Context, in CreateServ
 		return nil, fmt.Errorf("%w: customer name and phone are required", ErrServiceRequestValidation)
 	}
 
+	language := models.LanguageHebrew
+	if in.Language == models.LanguageEnglish {
+		language = models.LanguageEnglish
+	}
+
 	sr := &models.ServiceRequest{
+		Language:      language,
 		AccessToken:   uuid.NewString(),
 		ServiceType:   in.ServiceType,
 		Description:   in.Description,
@@ -125,6 +132,17 @@ func (s *ServiceRequestService) ListLeadsForOrg(ctx context.Context, orgID uint)
 		sr.CustomerPhone = ""
 	}
 	return requests, bids, nil
+}
+
+// ListResultsForOrg returns the organization's decided leads: every win it hasn't acknowledged
+// yet, then recent wins and losses. Only wins carry the customer's contact details.
+func (s *ServiceRequestService) ListResultsForOrg(ctx context.Context, orgID uint) ([]*models.LeadResult, error) {
+	return s.requestRepo.ListResultsForOrg(ctx, orgID)
+}
+
+// AcknowledgeWin turns off the alert for a lead the organization won.
+func (s *ServiceRequestService) AcknowledgeWin(ctx context.Context, orgID, requestID uint) error {
+	return s.requestRepo.AcknowledgeWin(ctx, orgID, requestID)
 }
 
 func (s *ServiceRequestService) SubmitBid(ctx context.Context, orgID, requestID uint, in SubmitBidInput) (*models.ServiceRequestBid, error) {
@@ -191,7 +209,7 @@ func (s *ServiceRequestService) dispatchNewLeadNotifications(sr *models.ServiceR
 
 	for _, org := range orgs {
 		orgID := org.ID
-		message := buildNewLeadMessage(sr, org)
+		message := buildNewLeadMessage(sr)
 		n := &models.ServiceRequestNotification{
 			ServiceRequestID: sr.ID,
 			OrganizationID:   &orgID,
@@ -310,33 +328,4 @@ func (s *ServiceRequestService) sendAndRecord(ctx context.Context, notificationI
 
 func (s *ServiceRequestService) trackingURL(sr *models.ServiceRequest) string {
 	return fmt.Sprintf("%s/find-service/requests/%s", s.frontendBaseURL, sr.AccessToken)
-}
-
-func buildNewLeadMessage(sr *models.ServiceRequest, org *repository.MatchedOrg) string {
-	return fmt.Sprintf(
-		"New %s lead near you. %s Address: %s. Reply in RouteWise to send your bid.",
-		sr.ServiceType, sr.Description, sr.Address,
-	)
-}
-
-func buildBidAwardedMessage(sr *models.ServiceRequest) string {
-	return fmt.Sprintf(
-		"You won the lead for %s at %s. Customer: %s, %s. The job was added to your RouteWise schedule.",
-		sr.ServiceType, sr.Address, sr.CustomerName, sr.CustomerPhone,
-	)
-}
-
-func buildBidRejectedMessage(sr *models.ServiceRequest) string {
-	return fmt.Sprintf("The %s lead near %s was awarded to another provider.", sr.ServiceType, sr.Address)
-}
-
-func buildTrackingLinkSMS(sr *models.ServiceRequest, url string) string {
-	return fmt.Sprintf(
-		"Hi %s, your %s request was sent to nearby providers. Track offers and pick one: %s",
-		sr.CustomerName, sr.ServiceType, url,
-	)
-}
-
-func buildAwardConfirmationSMS(sr *models.ServiceRequest, orgName, url string) string {
-	return fmt.Sprintf("You selected %s for your %s job. They'll be in touch. Details: %s", orgName, sr.ServiceType, url)
 }

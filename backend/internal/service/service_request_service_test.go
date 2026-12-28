@@ -39,7 +39,7 @@ func TestBuildBidRejectedMessage_DoesNotNameWinner(t *testing.T) {
 	sr := &models.ServiceRequest{ServiceType: "electrical", Address: "1 Herzl St"}
 	msg := buildBidRejectedMessage(sr)
 
-	if !strings.Contains(msg, "electrical") || !strings.Contains(msg, "1 Herzl St") {
+	if !strings.Contains(msg, "חשמל") || !strings.Contains(msg, "1 Herzl St") {
 		t.Errorf("expected message to reference service type and address, got: %s", msg)
 	}
 }

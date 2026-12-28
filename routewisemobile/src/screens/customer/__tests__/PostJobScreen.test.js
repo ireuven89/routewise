@@ -74,6 +74,7 @@ describe('PostJobScreen', () => {
       address: 'Herzl 1, Tel Aviv',
       customer_name: 'Dana Cohen',
       customer_phone: '+972501234567',
+      language: 'en',
     });
     expect(storage.addMyRequest).toHaveBeenCalledWith(expect.objectContaining({
       token: 'tok-abc',

@@ -3,8 +3,12 @@ import { Link } from 'react-router-dom';
 import { FiCheck, FiClock, FiInbox, FiMapPin } from 'react-icons/fi';
 import Layout from '../components/Layout';
 import { ListSkeleton } from '../components/Skeleton';
+import LeadResultsList from '../components/LeadResultsList';
+import WonLeadsAlert from '../components/WonLeadsAlert';
 import { leadsAPI } from '../api/client';
 import { useLanguage } from '../context/LanguageContext';
+import { LEADS_POLL_MS } from '../context/LeadResultsContext';
+import usePolling from '../hooks/usePolling';
 import { Alert, Badge, Button, Card, EmptyState, ErrorState, Field, Input, PageHeader, Textarea, buttonClass, useFeedback } from '../components/ui';
 import { formatMoney, formatRelativeDateTime, serviceTypeLabel } from '../utils/format';
 
@@ -128,10 +132,12 @@ const Leads = () => {
     useEffect(() => {
         load();
     }, []);
+    usePolling(load, LEADS_POLL_MS);
 
     return (
         <Layout>
             <PageHeader title={t('leads.title')} subtitle={t('leads.subtitle')} />
+            <WonLeadsAlert className="mb-6" />
 
             {loading ? (
                 <ListSkeleton rows={3} />
@@ -149,6 +155,8 @@ const Leads = () => {
                     ))}
                 </ul>
             )}
+
+            <LeadResultsList />
         </Layout>
     );
 };

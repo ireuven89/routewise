@@ -113,6 +113,8 @@ export const serviceRequestsAPI = {
 export const leadsAPI = {
     getAll: () => apiClient.get('/api/v1/leads'),
     upsertBid: (leadId, data) => apiClient.put(`/api/v1/leads/${leadId}/bid`, data),
+    getResults: () => apiClient.get('/api/v1/leads/results'),
+    markSeen: (leadId) => apiClient.post(`/api/v1/leads/${leadId}/seen`),
 };
 
 // Public config API (no auth required)
