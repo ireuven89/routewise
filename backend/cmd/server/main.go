@@ -121,6 +121,7 @@ func main() {
 		paymentHandler,
 		billingHandler,
 		handlers.NewCredentialHandler(credentialService),
+		handlers.NewAdminDashboardHandler(service.NewAdminDashboardService(repository.NewAdminDashboardRepository(db))),
 	)
 
 	// Setup routes

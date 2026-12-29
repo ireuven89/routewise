@@ -152,6 +152,7 @@ export const paymentsAPI = {
 
 // Platform admin (RouteWise staff only)
 export const adminAPI = {
+    getDashboard: (month) => apiClient.get('/api/v1/admin/dashboard', { params: { month } }),
     listStatements: (params) => apiClient.get('/api/v1/admin/fee-statements', { params }),
     issueStatements: (month) => apiClient.post('/api/v1/admin/fee-statements/issue', { month }),
     getStatement: (id) => apiClient.get(`/api/v1/admin/fee-statements/${id}`),

@@ -21,7 +21,14 @@ jest.mock('../api/client', () => ({
 // Layout pulls in Navbar/AuthContext; it isn't what these tests are about.
 jest.mock('../components/Layout', () => ({ children }) => <div>{children}</div>);
 
-const renderPage = () => render(<LanguageProvider><PlatformAdmin /></LanguageProvider>);
+// The dashboard tab has its own tests.
+jest.mock('../components/AdminDashboard', () => () => <div data-testid="admin-dashboard" />);
+
+const renderPage = () => {
+    const view = render(<LanguageProvider><PlatformAdmin /></LanguageProvider>);
+    fireEvent.click(screen.getByRole('button', { name: /Billing and reviews|חיובים ובדיקות/ }));
+    return view;
+};
 
 const makeStatement = (overrides = {}) => ({
     id: 4,
@@ -50,6 +57,17 @@ beforeEach(() => {
     adminAPI.listStatements.mockResolvedValue({ data: [makeStatement()] });
     adminAPI.listCredentials.mockResolvedValue({ data: { credentials: [] } });
     adminAPI.getUnpaidJobs.mockResolvedValue({ data: { after_days: 7, jobs: [] } });
+});
+
+describe('PlatformAdmin — tabs', () => {
+    it('opens on the dashboard and switches to billing', async () => {
+        render(<LanguageProvider><PlatformAdmin /></LanguageProvider>);
+        expect(screen.getByTestId('admin-dashboard')).toBeInTheDocument();
+        expect(screen.queryByRole('heading', { name: 'Issue statements' })).not.toBeInTheDocument();
+        await userEvent.click(screen.getByRole('button', { name: 'Billing and reviews' }));
+        expect(screen.queryByTestId('admin-dashboard')).not.toBeInTheDocument();
+        expect(await screen.findByTestId('admin-statement-4')).toBeInTheDocument();
+    });
 });
 
 // ─── loading and filtering ──────────────────────────────────────────────────
