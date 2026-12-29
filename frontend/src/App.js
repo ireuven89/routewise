@@ -2,6 +2,9 @@ import { BrowserRouter as Router, Routes, Route, Navigate } from 'react-router-d
 import { AuthProvider } from './context/AuthContext';
 import { LeadResultsProvider } from './context/LeadResultsContext';
 import PrivateRoute from './components/PrivateRoute';
+import PageTitle from './components/PageTitle';
+import Home from './pages/Home';
+import NotFound from './pages/NotFound';
 import Login from './pages/Login';
 import Register from './pages/Register';
 import Dashboard from './pages/Dashboard';
@@ -18,10 +21,14 @@ import './rtl.css';
 import {LanguageProvider} from "./context/LanguageContext";
 import { FeedbackProvider } from "./components/ui";
 
+// Signed-in businesses skip the public home page.
+const HomeRoute = () => (localStorage.getItem('token') ? <Navigate to="/dashboard" replace /> : <Home />);
+
 function App() {
     return (
         <Router>
             <LanguageProvider>
+            <PageTitle />
             <FeedbackProvider>
             <AuthProvider>
             <LeadResultsProvider>
@@ -108,9 +115,8 @@ function App() {
                     {/* Public customer bid-tracking page (smart dispatching) */}
                     <Route path="/find-service/requests/:token" element={<ServiceRequestTracking />} />
 
-                    <Route path="/" element={<Navigate to="/dashboard" replace />} />
-                    {/* A mistyped or old link lands on the dashboard instead of a blank page. */}
-                    <Route path="*" element={<Navigate to="/dashboard" replace />} />
+                    <Route path="/" element={<HomeRoute />} />
+                    <Route path="*" element={<NotFound />} />
                 </Routes>
             </LeadResultsProvider>
             </AuthProvider>

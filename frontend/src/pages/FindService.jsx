@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { FiCheckCircle, FiCrosshair, FiDroplet, FiMapPin, FiPhone, FiSearch, FiSend, FiWind, FiZap } from 'react-icons/fi';
 import { providersAPI, publicConfigAPI, serviceRequestsAPI } from '../api/client';
 import { otherCityInAddress, withCity } from '../utils/cities';
@@ -198,7 +198,10 @@ const FindService = () => {
     const [loading, setLoading] = useState(false);
     const [searched, setSearched] = useState(false);
     const [error, setError] = useState(false);
-    const [serviceType, setServiceType] = useState('');
+    // The home page links here with a service already chosen (?service=plumbing).
+    const [params] = useSearchParams();
+    const [serviceType, setServiceType] = useState(() => (
+        SERVICE_TYPES.some((s) => s.value === params.get('service')) ? params.get('service') : ''));
     const [showPostJob, setShowPostJob] = useState(false);
 
     useEffect(() => {
