@@ -636,6 +636,57 @@ const en = {
         loadFailed: 'Could not load your saved settings',
     },
 
+    // ─── Titles and descriptions for search results and link previews ───────
+    meta: {
+        home: {
+            title: 'Find an electrician, plumber or AC technician near you | RouteWise',
+            description: 'Describe the problem once and get offers from local professionals: electrical, plumbing and air conditioning. No sign-up and no fee for customers.',
+        },
+        findService: {
+            title: 'Get offers from professionals near you | RouteWise',
+            description: 'Need an electrician, a plumber or an AC technician? Describe the problem, choose your town and get offers from professionals in your area.',
+        },
+        register: {
+            title: 'Sign up your service business | RouteWise',
+            description: 'Get requests from customers in your area, and manage jobs, customers, technicians and payments in one place.',
+        },
+        login: {
+            title: 'Business login | RouteWise',
+            description: 'Log in to manage your jobs, customers and technicians in RouteWise.',
+        },
+        request: 'Your request',
+        notFound: 'Page not found',
+    },
+
+    // ─── Home page ──────────────────────────────────────────────────────────
+    home: {
+        title: 'Find an electrician, plumber or AC technician near you',
+        subtitle: 'Describe the problem once, get offers from professionals in your area, and choose the one that suits you.',
+        cta: 'Find a professional',
+        free: 'No sign-up, and no fee for customers',
+        servicesTitle: 'What do you need help with?',
+        services: {
+            electrical: { name: 'Electrician', examples: 'Short circuits, sockets, lighting, electrical panels' },
+            plumbing: { name: 'Plumber', examples: 'Leaks, blockages, taps, water heaters' },
+            hvac: { name: 'AC technician', examples: 'Not cooling, dripping water, strange noise, installation' },
+        },
+        howTitle: 'How it works',
+        steps: {
+            describe: { title: 'Describe the problem', text: 'Choose a service, write what happened and where.' },
+            offers: { title: 'Get offers', text: 'Professionals in your area send you a price and an arrival time.' },
+            choose: { title: 'Choose', text: 'Compare the offers and pick the one that suits you.' },
+        },
+        businessTitle: 'Run a service business?',
+        businessText: 'Get requests from customers in your area, and manage jobs, customers, technicians and payments in one place.',
+        businessCta: 'Sign up your business',
+    },
+
+    notFound: {
+        title: 'We could not find this page',
+        text: 'The link may be old or mistyped.',
+        home: 'Back to the home page',
+    },
+
     // ─── Footer ─────────────────────────────────────────────────────────────
     footer: {
         copyright: '© 2026 RouteWise. Field service management software.',

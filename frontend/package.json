@@ -20,7 +20,7 @@
   },
   "scripts": {
     "start": "react-scripts start",
-    "build": "DISABLE_ESLINT_PLUGIN=true react-scripts build",
+    "build": "DISABLE_ESLINT_PLUGIN=true react-scripts build && node scripts/prerender.mjs",
     "test": "react-scripts test",
     "debug": "node --inspect src/App.js",
     "eject": "react-scripts eject"
@@ -45,6 +45,7 @@
   },
   "devDependencies": {
     "autoprefixer": "^10.4.23",
+    "esbuild": "^0.28.2",
     "postcss": "^8.5.6",
     "tailwindcss": "^3.4.19"
   },
