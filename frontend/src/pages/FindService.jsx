@@ -2,7 +2,8 @@ import { useState, useEffect } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { FiCheckCircle, FiCrosshair, FiDroplet, FiMapPin, FiPhone, FiSearch, FiSend, FiWind, FiZap } from 'react-icons/fi';
 import { providersAPI, publicConfigAPI, serviceRequestsAPI } from '../api/client';
-import { loadCities, otherCityInAddress, withCity } from '../utils/cities';
+import { otherCityInAddress, withCity } from '../utils/cities';
+import useCities from '../hooks/useCities';
 import useSubmitKey from '../hooks/useSubmitKey';
 import { useLanguage } from '../context/LanguageContext';
 import CityPicker from '../components/CityPicker';
@@ -136,12 +137,7 @@ const SERVICE_TYPES = [
 // which people often block) tells us which providers are nearby.
 const ManualAddress = ({ t, language, address, location, onAddress, onLocated }) => {
     const [state, setState] = useState(null); // null | 'locating' | 'failed'
-    const [cities, setCities] = useState([]);
-    useEffect(() => {
-        let live = true;
-        loadCities().then((list) => { if (live) setCities(list); }, (error) => console.error('Failed to load towns:', error));
-        return () => { live = false; };
-    }, []);
+    const { cities } = useCities();
     const otherCity = otherCityInAddress(cities, address, location?.city);
 
     const locate = () => {

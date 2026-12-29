@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import axios from 'axios';
 import { loadGoogleMapsScript } from '../utils/googleMaps';
 
-// The Google Maps key for address autocomplete, once the script is loaded; '' when maps are
-// off or the config call fails (forms then fall back to a plain text input).
+// The Google Maps key for address autocomplete, once the script is loaded; null while
+// loading, '' when maps are off or the config call fails (forms then work without them).
 const useGoogleMapsKey = () => {
-    const [key, setKey] = useState('');
+    const [key, setKey] = useState(null);
     useEffect(() => {
         let live = true;
         (async () => {
@@ -17,9 +17,12 @@ const useGoogleMapsKey = () => {
                 if (response?.data?.enabled && response.data.api_key) {
                     await loadGoogleMapsScript(response.data.api_key);
                     if (live) setKey(response.data.api_key);
+                } else if (live) {
+                    setKey('');
                 }
             } catch (error) {
                 console.error('Failed to load Google Maps:', error);
+                if (live) setKey('');
             }
         })();
         return () => { live = false; };

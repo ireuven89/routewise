@@ -6,7 +6,7 @@ import '@testing-library/jest-dom';
 import Leads from './Leads';
 import { AuthProvider } from '../context/AuthContext';
 import { LanguageProvider } from '../context/LanguageContext';
-import { leadsAPI } from '../api/client';
+import { authAPI, leadsAPI } from '../api/client';
 
 // ── Mock the API client module used by Leads.jsx (and transitively by
 //    AuthContext, which Navbar/Layout depend on). ─────────────────────────────
@@ -54,6 +54,22 @@ beforeEach(() => {
 });
 
 describe('Leads page', () => {
+    it.each([
+        ['asks for a service area when none is set', {}, 'Your service area is not set', 'Set my service area'],
+        ['says there are no leads when the area is set', { latitude: 32.08, longitude: 34.78 },
+            'No open leads in your area right now.', 'Check my service area'],
+    ])('%s', async (_, area, title, action) => {
+        const organization = { id: 1, name: 'Acme', ...area };
+        localStorage.setItem('token', 'tok');
+        localStorage.setItem('organization', JSON.stringify(organization));
+        authAPI.getCurrentUser.mockResolvedValue({ data: { user: { id: 1 }, organization } });
+        leadsAPI.getAll.mockResolvedValue({ data: { leads: [] } });
+        leadsAPI.getResults.mockResolvedValue({ data: { results: [] } });
+        renderLeads();
+        expect(await screen.findByText(title)).toBeInTheDocument();
+        expect(screen.getByRole('link', { name: action })).toHaveAttribute('href', '/settings');
+    });
+
     it('shows a loading indicator while leads are being fetched', async () => {
         let resolvePromise;
         leadsAPI.getAll.mockReturnValue(
