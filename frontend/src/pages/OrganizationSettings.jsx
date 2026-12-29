@@ -7,11 +7,35 @@ import GooglePlacesAutocomplete from '../components/GooglePlacesAutocomplete';
 import { organizationAPI } from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import CityPicker from '../components/CityPicker';
+import useCities from '../hooks/useCities';
 import useGoogleMapsKey from '../hooks/useGoogleMapsKey';
 import { Alert, Button, Card, CardHeader, Field, Input, PageHeader, useFeedback } from '../components/ui';
 
 const DEFAULT_RADIUS_KM = 20;
 const numberOrNull = (value) => (value === '' ? null : parseFloat(value));
+
+// Without Google address search: the business picks its town, and distances are measured from
+// the town's centre. onPick gets a location, or null when what is typed isn't a chosen town.
+const TownField = ({ hasSaved, error, onPick, onType }) => {
+    const { t, language } = useLanguage();
+    const { cities, failed } = useCities();
+    const [city, setCity] = useState(null);
+
+    if (failed) return <p className="text-sm text-gray-600">{t('settings.serviceArea.mapsOff')}</p>;
+    return (
+        <Field label={t(hasSaved ? 'settings.serviceArea.changeTown' : 'findService.city')} error={error}
+            hint={t('settings.serviceArea.townHint')}>
+            <CityPicker cities={cities} value={city} onTextChange={onType} onChange={(chosen) => {
+                setCity(chosen);
+                onPick(chosen && {
+                    latitude: chosen.latitude, longitude: chosen.longitude,
+                    address: chosen[language], formattedAddress: chosen[language],
+                });
+            }} />
+        </Field>
+    );
+};
 
 const ServiceAreaForm = () => {
     const { organization, refreshProfile } = useAuth();
@@ -20,6 +44,9 @@ const ServiceAreaForm = () => {
     const googleMapsKey = useGoogleMapsKey();
     const [picked, setPicked] = useState(null); // a newly chosen address
     const [radius, setRadius] = useState(null); // null until edited: shows the saved value
+    const [typedTown, setTypedTown] = useState('');
+    const [townError, setTownError] = useState('');
+    const [saves, setSaves] = useState(0); // clears the town field after a save
     const [saving, setSaving] = useState(false);
 
     const savedRadius = organization?.service_radius_km || DEFAULT_RADIUS_KM;
@@ -36,6 +63,11 @@ const ServiceAreaForm = () => {
 
     const handleSubmit = async (e) => {
         e.preventDefault();
+        if (typedTown.trim() && !picked) {
+            // Saving now would quietly keep the old address.
+            setTownError(t('settings.serviceArea.chooseTown'));
+            return;
+        }
         if (!location) return;
         setSaving(true);
         try {
@@ -51,6 +83,8 @@ const ServiceAreaForm = () => {
             await refreshProfile?.();
             setPicked(null);
             setRadius(null);
+            setTypedTown('');
+            setSaves((n) => n + 1);
             notify.success(t('settings.saved'));
         } catch {
             notify.error(t('settings.saveError'));
@@ -74,11 +108,15 @@ const ServiceAreaForm = () => {
                                 <bdi>{shownAddress}</bdi>
                             </p>
                         )}
-                        {googleMapsKey ? (
+                        {googleMapsKey === null && <div className="h-11 rounded-xl border border-gray-200 bg-gray-50 animate-pulse" />}
+                        {googleMapsKey && (
                             <GooglePlacesAutocomplete apiKey={googleMapsKey} onChange={setPicked}
                                 placeholder={t(shownAddress ? 'settings.serviceArea.changeAddress' : 'settings.serviceArea.addressPlaceholder')} />
-                        ) : (
-                            <p className="text-sm text-gray-600">{t('settings.serviceArea.mapsOff')}</p>
+                        )}
+                        {googleMapsKey === '' && (
+                            <TownField key={saves} hasSaved={!!shownAddress} error={townError}
+                                onPick={(chosen) => { setPicked(chosen); setTownError(''); }}
+                                onType={(text) => { setTypedTown(text); setTownError(''); }} />
                         )}
                     </div>
                     <Field label={`${t('settings.serviceArea.radius')} (${t('settings.radiusUnit')})`} className="sm:max-w-[12rem]">
@@ -86,7 +124,7 @@ const ServiceAreaForm = () => {
                             onChange={(e) => setRadius(e.target.value)} />
                     </Field>
                     <div className="flex justify-end">
-                        <Button type="submit" loading={saving} disabled={!location} className="w-full sm:w-auto">
+                        <Button type="submit" loading={saving} disabled={!location && !typedTown.trim()} className="w-full sm:w-auto">
                             {saving ? t('settings.saving') : t('settings.serviceArea.save')}
                         </Button>
                     </div>

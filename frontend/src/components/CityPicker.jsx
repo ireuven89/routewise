@@ -4,8 +4,9 @@ import { findCity, searchCities } from '../utils/cities';
 import { Input } from './ui';
 import cx from './ui/cx';
 
-// Type part of a town's name and pick it from the suggestions. value is a city or null.
-const CityPicker = ({ cities, value, onChange, ...inputProps }) => {
+// Type part of a town's name and pick it from the suggestions. value is a city or null;
+// onTextChange hears what is typed, so a form can tell an unfinished choice from an empty one.
+const CityPicker = ({ cities, value, onChange, onTextChange, ...inputProps }) => {
     const { t, language } = useLanguage();
     const listId = useId();
     const [text, setText] = useState(value ? value[language] : '');
@@ -28,6 +29,7 @@ const CityPicker = ({ cities, value, onChange, ...inputProps }) => {
 
     const handleChange = (e) => {
         setText(e.target.value);
+        onTextChange?.(e.target.value);
         setActive(0);
         setOpen(true);
         if (value) onChange(null); // what is typed is no longer the chosen town

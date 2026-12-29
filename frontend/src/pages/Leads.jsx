@@ -6,6 +6,7 @@ import { ListSkeleton } from '../components/Skeleton';
 import LeadResultsList from '../components/LeadResultsList';
 import WonLeadsAlert from '../components/WonLeadsAlert';
 import { leadsAPI } from '../api/client';
+import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
 import { LEADS_POLL_MS } from '../context/LeadResultsContext';
 import usePolling from '../hooks/usePolling';
@@ -115,6 +116,9 @@ const LeadCard = ({ lead, onSubmitted }) => {
 
 const Leads = () => {
     const { t } = useLanguage();
+    const { organization } = useAuth();
+    // Requests are matched by distance, so without an area none can ever arrive.
+    const noArea = !!organization && organization.latitude == null;
     const [leads, setLeads] = useState([]);
     const [loading, setLoading] = useState(true);
     const [failed, setFailed] = useState(false);
@@ -148,8 +152,13 @@ const Leads = () => {
                 <Card padded={false}><ErrorState onRetry={() => { setLoading(true); load(); }} /></Card>
             ) : leads.length === 0 ? (
                 <Card padded={false}>
-                    <EmptyState icon={FiInbox} title={t('leads.empty')} hint={t('leads.emptyHint')}
-                        action={<Link to="/settings" className={buttonClass('secondary')}>{t('leads.checkArea')}</Link>} />
+                    <EmptyState icon={FiInbox} title={t(noArea ? 'leads.noAreaTitle' : 'leads.empty')}
+                        hint={t(noArea ? 'leads.noAreaHint' : 'leads.emptyHint')}
+                        action={(
+                            <Link to="/settings" className={buttonClass(noArea ? 'primary' : 'secondary')}>
+                                {t(noArea ? 'leads.setArea' : 'leads.checkArea')}
+                            </Link>
+                        )} />
                 </Card>
             ) : (
                 <ul className="grid lg:grid-cols-2 gap-4">
